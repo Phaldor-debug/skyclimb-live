@@ -158,22 +158,23 @@ export class AICommentator {
     this.say(this._pick(lines), { priority: 3, mood: 'lead', tag: 'LİDER DEĞİŞTİ', duration: 4.0, elapsed });
   }
 
-  onCoinSurge(nickname, coins, rank, tier, elapsed = 0) {
-    if (!this._canEnqueue(`coin_${nickname}`, 2.5, elapsed)) return;
+  onCoinSurge(nickname, coins, rank, tier, elapsed = 0, launchM = 5, blastHits = 0) {
+    if (!this._canEnqueue(`coin_${nickname}`, 2.0, elapsed)) return;
+    const lm = Math.round(launchM || Math.min(18, coins * 5));
     const lines =
-      tier >= 3
+      blastHits > 0
         ? [
-            `AMAN TANRIM! ${nickname} ${coins} jeton bastı, roketleri ateşleyip #${rank}. sıraya uçtu!`,
-            `DESTEK YAĞDI! ${nickname} kalkanı açtı, rakipleri eze eze #${rank}. sıraya fırladı!`,
+            `BOMBA ETKİSİ! ${nickname} +${lm}m fırladı ve tam ${blastHits} rakibi birden geriye savurdu!`,
+            `DESTEK YAĞDI! ${nickname} ${coins} jetonla +${lm}m sıçradı, ${blastHits} kişiyi dağıtarak #${rank}. sıraya uçtu!`,
           ]
         : [
-            `${nickname} jeton ateşledi! +Turbo hızıyla #${rank}. sıraya tırmanıyor!`,
-            `Jeton desteği geldi! ${nickname} nitro basıp ön sıraları zorluyor!`,
+            `GÜL FIRLATMASI! ${nickname} ${coins} jetonla roketi yaktı, +${lm}m fırlayıp #${rank}. sıraya çıktı!`,
+            `${nickname} +${lm} metre ileri fırladı! İnanılmaz jeton atağıyla #${rank}. sırada!`,
           ];
     this.say(this._pick(lines), {
       priority: tier >= 3 ? 4 : 3,
       mood: 'coin',
-      tag: `+${coins} JETON TURBO`,
+      tag: blastHits > 0 ? `💥 +${lm}m & ${blastHits} RAKİP ŞOK` : `🌹 +${lm}m FIRLATMA`,
       duration: 4.2,
       elapsed,
     });

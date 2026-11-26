@@ -11,6 +11,7 @@ import { TrackSystem, WORLD_SCALE } from './track.js';
 import { ParticlePool3D } from './particles3d.js';
 import { CrowdRacerSystem } from './crowdRacers.js';
 import { AICommentator } from './commentator.js';
+import { GiftFxSystem } from './giftFx.js';
 
 function smoothDamp(current, target, velObj, key, smoothTime, dt) {
   const st = Math.max(0.0001, smoothTime);
@@ -131,6 +132,7 @@ export class SkyClimb3DEngine {
     this._surgeCamTimer = 0;
     this._surgeUserId = '';
     this._plateSmooth = new Map();
+    this.worldPopups = [];
     this._scratchCol = new THREE.Color();
 
     this.elapsed = 0;
@@ -286,6 +288,7 @@ export class SkyClimb3DEngine {
     }
 
     this.pausedEventQueue = [];
+    this.giftFx = new GiftFxSystem(this.scene);
     this.renderer.compile(this.scene, this.camera);
     this.crowd.syncInstances(0, 1.0, 0);
     this._syncSceneToMeters(0);
@@ -657,6 +660,8 @@ export class SkyClimb3DEngine {
     this._surgeCamTimer = 0;
     this._surgeUserId = '';
     this._plateSmooth.clear();
+    this.worldPopups.length = 0;
+    if (this.giftFx) this.giftFx.reset();
     this.pendingScars = [];
     this.pendingHighlights = [];
     this._lastWonLevel = Math.min(this._lastWonLevel, Math.max(0, this.towerLevel - 1));
@@ -738,10 +743,12 @@ export class SkyClimb3DEngine {
       return;
     }
 
+    const maxM = this.config.tower_height_meters || 450;
     const joinRes = ev.user_id
       ? this.crowd.joinOrBoostViewer(ev, 0, {
           entryMode: this.config.entry_mode || 'comment_or_coin',
           minEntryCoins: this.config.min_entry_coins || 1,
+          maxM,
         })
       : { accepted: false };
 
@@ -763,40 +770,79 @@ export class SkyClimb3DEngine {
       this.comboTimer = this.config.combo_window_sec || 2.5;
       this.feverCharge = Math.min(100, this.feverCharge + Math.min(25, coins * 1.5));
 
-      const rankNow = joinRes.racer ? joinRes.racer.rank : 1;
+      const r = joinRes.racer;
+      const rankNow = r ? r.rank : 1;
       const tier = joinRes.tier || 1;
+      const launchM = Math.round(joinRes.launchMeters || Math.min(18, coins * 5));
+      const gEmoji = joinRes.giftEmoji || (coins < 5 ? '🌹' : '🪙');
+      const gColor = joinRes.giftColor || '#fb7185';
+
+      if (r) {
+        if (this.giftFx) this.giftFx.spawnLaunchBeam(r.laneX, r.meters, gColor);
+        this.particles.burst(r.laneX, r.y + 1.2, -r.meters * WORLD_SCALE, gColor, 26, 8, 16);
+        this._pushWorldPopup(r.laneX, r.meters, 3.0, `${gEmoji} +${launchM}m!`, gColor);
+      }
+
+      let blastHits = 0;
+      let blastPush = 0;
+      const isExplicitPush = ev.effect === 'push_medium' || ev.effect === 'boss_wave';
+      if (coins >= 100) {
+        blastPush = 10;
+        const centerM = r ? Math.max(this.meters, r.meters) : this.meters;
+        const blast = this.crowd.blastRivals(r ? r.userId : '', centerM, 16.0, 10.0, 24);
+        blastHits = blast.hitCount;
+        if (this.giftFx) this.giftFx.spawnShockwave(r ? r.laneX : 0, centerM, '#ef4444', 16.0);
+        this.track.spawnGiftBarrelWave(this.meters, 3, true);
+        this._pushWorldPopup(0, centerM + 1.0, 3.8, `🌌 -10m ŞOK! (${blastHits} RAKİP)`, '#f43f5e');
+      } else if (coins >= 20 || ev.effect === 'boss_wave') {
+        blastPush = 7;
+        const centerM = r ? Math.max(this.meters - 2, r.meters + 2) : this.meters;
+        const blast = this.crowd.blastRivals(r ? r.userId : '', centerM, 12.0, 7.0, 12);
+        blastHits = blast.hitCount;
+        if (this.giftFx) this.giftFx.spawnShockwave(r ? r.laneX : 0, centerM, '#f97316', 12.0);
+        this.track.spawnGiftBarrelWave(this.meters, 2, false);
+        this._pushWorldPopup(r ? r.laneX : 0, centerM + 1.0, 3.4, `💥 -7m GERİ! (${blastHits} RAKİP)`, '#fb923c');
+      } else if (coins >= 5 || isExplicitPush) {
+        blastPush = 4;
+        const centerM = r ? r.meters + 2 : this.meters;
+        const blast = this.crowd.blastRivals(r ? r.userId : '', centerM, 8.5, 4.0, 6);
+        blastHits = blast.hitCount;
+        if (this.giftFx) this.giftFx.spawnShockwave(r ? r.laneX : 0, centerM, '#fbbf24', 8.5);
+        this.track.spawnGiftBarrelWave(this.meters, 1, false);
+        if (blastHits > 0) {
+          this._pushWorldPopup(r ? r.laneX : 0, centerM + 0.8, 3.2, `⚡ -4m İTİLDİ! (${blastHits})`, '#fde047');
+        }
+      }
+
       if (tier >= 3) {
         this.fovImpulse = 5.5;
         this._surgeCamTimer = 3.0;
-        this._surgeUserId = joinRes.racer ? joinRes.racer.userId : '';
+        this._surgeUserId = r ? r.userId : '';
         this.addTrauma(0.35);
-        this.track.spawnGiftBarrelWave(this.meters, 3, true);
-        this.crowd.scatterNear(this.meters, 7.5, 2.8);
         this.hud.pushBanner(
-          `🚀 ${ev.nickname} (${coins}🪙)`,
-          `Kalkan + Süper Roket! #${rankNow}. sıraya uçtu!`,
+          `${gEmoji} ${ev.nickname} (${coins}🪙)`,
+          blastHits > 0 ? `+${launchM}m FIRLADI • ${blastHits} rakip -${blastPush}m atıldı!` : `+${launchM}m Süper Fırlatma • #${rankNow}. sıra!`,
           ev.avatar_url,
           ev.user_id,
           '#fbbf24',
-          2.6,
+          2.8,
           4
         );
         if (this.audio) this.audio.playJetpack();
       } else {
-        this.track.spawnGiftBarrelWave(this.meters, 1, false);
         this.hud.pushBanner(
-          `🪙 ${ev.nickname} +TURBO!`,
-          `+${coins} Jeton desteğiyle #${rankNow}. sırada!`,
+          `${gEmoji} ${ev.nickname} +${launchM}m!`,
+          blastHits > 0 ? `${coins}🪙 • ${blastHits} rakip -${blastPush}m geri • #${rankNow}. sıra` : `${coins}🪙 Gül/Jeton Fırlatması • #${rankNow}. sıra`,
           ev.avatar_url,
           ev.user_id,
-          '#22d3ee',
-          2.1,
+          gColor,
+          2.3,
           2
         );
         if (this.audio) this.audio.playLike(8);
       }
 
-      this.commentator.onCoinSurge(ev.nickname, coins, rankNow, tier, this.elapsed);
+      this.commentator.onCoinSurge(ev.nickname, coins, rankNow, tier, this.elapsed, launchM, blastHits);
       return;
     }
 
@@ -829,11 +875,23 @@ export class SkyClimb3DEngine {
     }
   }
 
+  _pushWorldPopup(x, meters, y, text, color = '#fbbf24') {
+    if (this.worldPopups.length >= 16) this.worldPopups.shift();
+    this.worldPopups.push({ x, meters, y, text, color, life: 1.45, maxLife: 1.45 });
+  }
+
   _step(dt) {
     if (this.paused) return;
     this.elapsed += dt;
     this.hud.update(dt);
     this.commentator.update(dt, this.elapsed);
+    if (this.giftFx) this.giftFx.update(dt);
+    for (let i = this.worldPopups.length - 1; i >= 0; i--) {
+      const p = this.worldPopups[i];
+      p.life -= dt;
+      p.y += dt * 2.2;
+      if (p.life <= 0) this.worldPopups.splice(i, 1);
+    }
 
     if (this._surgeCamTimer > 0) this._surgeCamTimer = Math.max(0, this._surgeCamTimer - dt);
     if (this.trauma > 0) this.trauma = Math.max(0, this.trauma - 2.2 * dt);
@@ -1070,9 +1128,19 @@ export class SkyClimb3DEngine {
     const standings = this.crowd.getTopStandings(10);
     const zoneState = getZoneState(leader ? leader.meters : 0, this.config.theme_override, maxM);
     const occupiedRects = this.hud.getOccupiedRects();
+    const spots =
+      typeof this.crowd.getActiveSpotlights === 'function'
+        ? this.crowd.getActiveSpotlights(this.camera, this.W, this.H, 3)
+        : [];
+    const spotIdSet = new Set();
+    for (let i = 0; i < spots.length; i++) spotIdSet.add(spots[i].userId);
 
-    // Non-overlapping circular-PFP nameplates on track
-    const badges = this.crowd.getProjectedBadges(this.camera, this.W, this.H, 8, occupiedRects);
+    // Non-overlapping circular-PFP nameplates on track (skip racers already wearing a Spotlight callout)
+    const rawBadges = this.crowd.getProjectedBadges(this.camera, this.W, this.H, 10, occupiedRects);
+    const badges = [];
+    for (let i = 0; i < rawBadges.length && badges.length < 7; i++) {
+      if (!spotIdSet.has(rawBadges[i].userId)) badges.push(rawBadges[i]);
+    }
     for (let i = 0; i < badges.length; i++) {
       const b = badges[i];
       let ps = this._plateSmooth.get(b.userId);
@@ -1144,6 +1212,74 @@ export class SkyClimb3DEngine {
         ctx.fillText(`👑 ↑ ${Math.floor(leader.meters)}m`, edgeX, pillY + 13);
         ctx.restore();
       }
+    }
+
+    // Active Gift Spotlight Halos & Non-Overlapping Priority Action Badges on launching racers
+    if (spots.length > 0) {
+      const placedBoxes = [];
+      for (let i = 0; i < spots.length; i++) {
+        const sp = spots[i];
+        const pulse = 1.0 + Math.sin(this.elapsed * 14.0 + i) * 0.14;
+        const alpha = this.clamp(sp.timer / 0.8, 0.35, 1.0);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = sp.color || '#fb7185';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(sp.sx, sp.sy + 14, 34 * pulse, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
+        const lbl = `${sp.emoji} ${this.graphemeTruncate(sp.name, 9)} ${sp.label}`;
+        ctx.font = '900 14px Segoe UI, sans-serif';
+        const bw = ctx.measureText(lbl).width + 44;
+        const bx = this.clamp(sp.sx - bw * 0.5, 44, this.SAFE.right - bw - 8);
+        let by = Math.max(338, sp.sy - 54);
+        for (let pi = 0; pi < placedBoxes.length; pi++) {
+          const prev = placedBoxes[pi];
+          if (Math.abs(by - prev.by) < 32 && bx < prev.bx + prev.bw && bx + bw > prev.bx) {
+            by = prev.by - 34;
+          }
+        }
+        placedBoxes.push({ bx, by, bw });
+        ctx.beginPath();
+        ctx.roundRect(bx, by, bw, 28, 14);
+        ctx.fill();
+        ctx.strokeStyle = sp.color || '#fb7185';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        const bmp = this.avatars ? this.avatars.get(sp.avatarUrl, sp.name) : null;
+        if (bmp) {
+          ctx.drawImage(bmp, bx + 4, by + 3, 22, 22);
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(lbl, bx + 32, by + 14);
+        ctx.restore();
+      }
+    }
+
+    // Rising 3D->2D Gift Action Popups (+5m!, -7m GERİ!)
+    for (let i = 0; i < this.worldPopups.length; i++) {
+      const p = this.worldPopups[i];
+      this._projVec.set(p.x, p.y, -p.meters * WORLD_SCALE).project(this.camera);
+      if (this._projVec.z >= 1 || this._projVec.z < -1) continue;
+      const px = (this._projVec.x * 0.5 + 0.5) * this.W;
+      const py = (-this._projVec.y * 0.5 + 0.5) * this.H;
+      if (px < 40 || px > 880 || py < 220 || py > 1300) continue;
+      ctx.save();
+      ctx.globalAlpha = this.clamp(p.life / 0.55, 0, 1);
+      ctx.font = '900 22px Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = 'rgba(2, 6, 23, 0.92)';
+      ctx.strokeText(p.text, px, py);
+      ctx.fillStyle = p.color || '#fbbf24';
+      ctx.fillText(p.text, px, py);
+      ctx.restore();
     }
 
     this.hud.render(

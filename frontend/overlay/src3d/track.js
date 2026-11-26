@@ -1064,7 +1064,7 @@ export class TrackSystem {
 
     for (let i = 0; i < this.segments.length; i++) {
       const s = this.segments[i];
-      const visible = s.endM >= meters - 16 && s.startM <= meters + 56;
+      const visible = s.endM >= meters - 28 && s.startM <= meters + 58;
       s.grp.visible = visible;
       if (!visible) continue;
 
@@ -1131,7 +1131,7 @@ export class TrackSystem {
         const by = (b.isBoss ? 1.65 : 1.08) + (b.dropY || 0);
         b.grp.position.set(b.x, by, -b.meters * WORLD_SCALE);
         b.grp.rotation.x = b.rotX;
-        if (b.meters < meters - 20 || by < -4.0) {
+        if (b.meters < meters - 36 || by < -4.0) {
           b.active = false;
           b.dropY = 0;
           b.grp.visible = false;
@@ -1147,7 +1147,7 @@ export class TrackSystem {
     let gateIdx = 0;
     for (let cm = cpInterval; cm < totalMeters && gateIdx < this.cpGates.length; cm += cpInterval) {
       const dist = cm - meters;
-      if (dist > -22 && dist < 64) {
+      if (dist > -36 && dist < 64) {
         const g = this.cpGates[gateIdx++];
         g.grp.visible = true;
         g.grp.position.z = -cm * WORLD_SCALE;
@@ -1169,7 +1169,7 @@ export class TrackSystem {
       for (let i = 0; i < scars.length && sCount < this.scarTotems.length; i++) {
         const sc = scars[i];
         const dist = sc.meters - meters;
-        if (dist < -20 || dist > 55) continue;
+        if (dist < -36 || dist > 55) continue;
         const tot = this.scarTotems[sCount++];
         tot.grp.visible = true;
         const sideSign = sc.side < 0 ? -1 : 1;

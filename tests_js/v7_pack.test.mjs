@@ -169,3 +169,67 @@ test('V7 150-racer pack keeps dense camera window, tight 390m sprint & responsiv
     `Tier-3 gift must climb >= 10 ranks or hit Top 3 within 6s (start=${climberStartRank}, best=${climberBestRank})`
   );
 });
+
+test('V7.1 road remains visible behind camera/trailing runners, 1 Rose launches +5m & blastRivals knocks rivals back', () => {
+  const scene = new THREE.Scene();
+  const pfpCache = new PfpTextureCache();
+  pfpCache._fetchAndQueue = async () => {};
+  const particles = { burst: () => {}, confetti: () => {} };
+  const track = new TrackSystem(scene, pfpCache, particles);
+  const crowd = new CrowdRacerSystem(scene, pfpCache, 100);
+
+  track.buildCourse(20261126, 450, 90);
+  crowd.resetCourse(0);
+
+  // Road rear-cull invariant: segments in [156, 225] must remain visible when meters=180
+  const zoneState = getZoneState(180, 'auto', 450);
+  track.update(180, 90, 450, 90, zoneState, null, [], 10, 1 / 60);
+  const rearSegs = track.segments.filter((s) => s.endM >= 156 && s.startM <= 225);
+  assert.ok(rearSegs.length >= 3, 'expected segments overlapping [150, 225]');
+  assert.equal(
+    rearSegs.every((s) => s.grp.visible === true),
+    true,
+    'road behind visible trailing runners ([150, 225]) must stay visible'
+  );
+
+  // 1 Rose (1 coin) launches sender +5m forward via ballistic arc within 0.65s
+  crowd.resetCourse(40, 450);
+  for (let i = 0; i < crowd.activeCount; i++) {
+    crowd.racers[i].invulnTimer = 0;
+    crowd.racers[i].shieldTimer = 0;
+  }
+  const roseJoin = crowd.joinOrBoostViewer(
+    { type: 'gift', user_id: 'rose_sender', username: 'rose_user', nickname: 'RoseHero', gift_name: 'Rose', coins: 1, count: 1 },
+    1,
+    { maxM: 450 }
+  );
+  assert.equal(roseJoin.accepted, true);
+  assert.equal(roseJoin.launchMeters, 5);
+  const startM = roseJoin.racer.meters;
+  let maxY = 0;
+  for (let tick = 0; tick < 39; tick++) {
+    crowd.update(1 / 60, tick / 60, track, 5.0, 450, particles, 1.0);
+    if (roseJoin.racer.y > maxY) maxY = roseJoin.racer.y;
+  }
+  const gainedM = roseJoin.racer.meters - startM;
+  assert.ok(gainedM >= 4.8, `1 Rose must launch sender >= +4.8m in 0.65s (got ${gainedM.toFixed(2)}m)`);
+  assert.ok(maxY >= 3.0, `1 Rose ballistic arc must reach height >= 3.0 (got ${maxY.toFixed(2)})`);
+
+  // blastRivals knocks nearby unshielded rivals -7m while leaving attacker untouched
+  crowd.resetCourse(60, 450);
+  for (let i = 0; i < crowd.activeCount; i++) {
+    crowd.racers[i].invulnTimer = 0;
+    crowd.racers[i].shieldTimer = 0;
+  }
+  const attacker = crowd.racers[0];
+  attacker.userId = 'attacker_u';
+  attacker.meters = 64;
+  attacker.launchTimer = 0.5;
+  const victim = crowd.racers[1];
+  victim.meters = 65;
+  const beforeAttackerM = attacker.meters;
+  const blast = crowd.blastRivals(attacker.userId, 64, 10.0, 7.0, 12);
+  assert.ok(blast.hitCount >= 5, `blastRivals should hit nearby pack (got ${blast.hitCount})`);
+  assert.equal(attacker.meters, beforeAttackerM, 'attacker must remain untouched');
+  assert.equal(victim.meters, 58, 'victim must be knocked back by exact -7m');
+});

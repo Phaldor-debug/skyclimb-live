@@ -146,7 +146,7 @@
     getOccupiedRects() {
       const rects = [
         { x: 36, y: 215, w: 852, h: 72 }, // Unified Top Bar
-        { x: 36, y: 293, w: 484, h: 30 }, // CTA / Winners Rotator
+        { x: 36, y: 293, w: 508, h: 30 }, // CTA / Winners Rotator
         { x: 684, y: 335, w: 204, h: this.activeBanner ? 150 : 268 }, // Top-10 (Top-5 when banner active)
         { x: 36, y: 335, w: 22, h: 420 }, // Ruler
       ];
@@ -261,13 +261,13 @@
         ctx.save();
         ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
         ctx.beginPath();
-        ctx.roundRect(528, 295, 148, 26, 13);
+        ctx.roundRect(550, 295, 126, 26, 13);
         ctx.fill();
         ctx.fillStyle = '#94a3b8';
         ctx.font = '800 12px Segoe UI, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(tr.simWatermark, 602, 308, 136);
+        ctx.fillText(tr.simWatermark, 613, 308, 118);
         ctx.restore();
       }
 
@@ -385,14 +385,14 @@
     _renderCtaWinnersRotator(ctx, config, winners, tr, elapsed, accent) {
       const x = 36;
       const y = 293;
-      const w = 484;
+      const w = 508;
       const h = 30;
       this._blitChrome(ctx, x, y, w, h, 10, accent);
 
-      const showWinners = Array.isArray(winners) && winners.length > 0 && Math.floor(elapsed / 6.0) % 2 === 1;
+      const phase = Math.floor(elapsed / 5.0) % (Array.isArray(winners) && winners.length > 0 ? 3 : 2);
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      if (showWinners) {
+      if (phase === 2 && Array.isArray(winners) && winners.length > 0) {
         ctx.fillStyle = '#fbbf24';
         ctx.font = '900 12px Segoe UI, sans-serif';
         ctx.fillText('🏆 ŞAMPİYONLAR:', x + 12, y + 15);
@@ -404,10 +404,11 @@
         ctx.font = '800 12px Segoe UI, sans-serif';
         ctx.fillText(listStr, x + 130, y + 15, w - 142);
       } else {
-        const ctaStr = (config.cta_text || tr.defaultCta).trim();
-        ctx.fillStyle = '#e2e8f0';
+        const defaultTxt = phase === 1 && tr.chatCta ? tr.chatCta : tr.defaultCta;
+        const ctaStr = ((config.cta_text && phase === 1 ? config.cta_text : defaultTxt) || tr.defaultCta).trim();
+        ctx.fillStyle = phase === 0 ? '#fde68a' : '#e2e8f0';
         ctx.font = '800 13px Segoe UI, sans-serif';
-        ctx.fillText(graphemeTruncate(ctaStr, 60), x + 12, y + 15, w - 24);
+        ctx.fillText(graphemeTruncate(ctaStr, 72), x + 12, y + 15, w - 24);
       }
     }
 

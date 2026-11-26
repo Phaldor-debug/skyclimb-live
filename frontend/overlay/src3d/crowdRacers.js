@@ -334,6 +334,15 @@ export class CrowdRacerSystem {
         coinBoostTimer: 0,
         coinBoostMult: 1.0,
         coinsSpent: 0,
+        launchTimer: 0,
+        launchDuration: 0.56,
+        launchStartM: 0,
+        launchTargetM: 0,
+        launchArcHeight: 3.8,
+        spotlightTimer: 0,
+        spotlightEmoji: '',
+        spotlightLabel: '',
+        spotlightColor: '#fbbf24',
         stuckTimer: 0,
         progressAnchorM: 0,
         maxStuckObserved: 0,
@@ -383,6 +392,15 @@ export class CrowdRacerSystem {
       r.hoverTimer = 0;
       r.coinBoostTimer = 0;
       r.coinBoostMult = 1.0;
+      r.launchTimer = 0;
+      r.launchDuration = 0.56;
+      r.launchStartM = 0;
+      r.launchTargetM = 0;
+      r.launchArcHeight = 3.8;
+      r.spotlightTimer = 0;
+      r.spotlightEmoji = '';
+      r.spotlightLabel = '';
+      r.spotlightColor = '#fbbf24';
       r.stuckTimer = 0;
       r.progressAnchorM = r.meters;
       r.maxStuckObserved = 0;
@@ -458,36 +476,63 @@ export class CrowdRacerSystem {
     }
 
     const prevRank = racer.rank;
+    const maxM = options.maxM || 450;
     let tier = 0;
+    let launchMeters = 0;
+    let giftEmoji = '🪙';
+    let giftColor = '#22d3ee';
     if (isGift) {
       racer.coinsSpent += giftCoins;
       racer.surgeGrace = PACK.graceSec;
+      const gName = String(ev.gift_name || '');
+      const isRose = /rose|gül|gul/i.test(gName) || giftCoins < 5;
+      launchMeters = Math.min(18, giftCoins * 5.0);
+
       if (giftCoins >= 100) {
         tier = 4;
+        giftEmoji = '🌌';
+        giftColor = '#c084fc';
         racer.coinBoostMult = 2.4;
         racer.coinBoostTimer = Math.max(racer.coinBoostTimer, 10.0);
         racer.shieldTimer = Math.max(racer.shieldTimer, 10.0);
         racer.hoverTimer = Math.max(racer.hoverTimer, 4.5);
-        racer.y = Math.max(racer.y, 1.8);
       } else if (giftCoins >= 20) {
         tier = 3;
+        giftEmoji = '💥';
+        giftColor = '#f97316';
         racer.coinBoostMult = Math.max(racer.coinBoostMult, 2.05);
         racer.coinBoostTimer = Math.max(racer.coinBoostTimer, 8.0);
         racer.shieldTimer = Math.max(racer.shieldTimer, 8.0);
         racer.hoverTimer = Math.max(racer.hoverTimer, 3.0);
-        racer.y = Math.max(racer.y, 1.4);
       } else if (giftCoins >= 5) {
         tier = 2;
+        giftEmoji = '⚡';
+        giftColor = '#fbbf24';
         racer.coinBoostMult = Math.max(racer.coinBoostMult, 1.7);
         racer.coinBoostTimer = Math.max(racer.coinBoostTimer, 6.0);
         racer.shieldTimer = Math.max(racer.shieldTimer, 5.0);
       } else {
         tier = 1;
+        giftEmoji = isRose ? '🌹' : '🪙';
+        giftColor = isRose ? '#fb7185' : '#22d3ee';
         racer.coinBoostMult = Math.max(racer.coinBoostMult, 1.45);
         racer.coinBoostTimer = Math.max(racer.coinBoostTimer, 4.0);
         racer.shieldTimer = Math.max(racer.shieldTimer, 2.5);
       }
-      racer.color = '#f59e0b';
+
+      racer.launchStartM = racer.meters;
+      racer.launchTargetM = Math.min(maxM - 0.5, racer.meters + launchMeters);
+      racer.launchDuration = giftCoins >= 20 ? 0.72 : 0.56;
+      racer.launchTimer = racer.launchDuration;
+      racer.launchArcHeight = giftCoins >= 100 ? 6.0 : giftCoins >= 20 ? 5.0 : giftCoins >= 5 ? 4.4 : 3.8;
+      racer.invulnTimer = Math.max(racer.invulnTimer, racer.launchDuration + 0.5);
+      racer.tumbleTimer = 0;
+      racer.spotlightTimer = 3.2;
+      racer.spotlightEmoji = giftEmoji;
+      racer.spotlightLabel = `+${Math.round(launchMeters)}m FIRLADI!`;
+      racer.spotlightColor = giftColor;
+
+      racer.color = giftColor;
       racer.accent = '#fef08a';
     } else {
       const bonus = ev.type === 'like' ? Math.min(3.5, 1.2 + (ev.count || 1) * 0.12) : 2.2;
@@ -509,7 +554,32 @@ export class CrowdRacerSystem {
       newRank: liveRank,
       tier,
       giftCoins,
+      launchMeters,
+      giftEmoji,
+      giftColor,
     };
+  }
+
+  blastRivals(attackerUserId, centerMeters, radiusM = 10.0, pushM = 6.0, maxVictims = 12) {
+    let hitCount = 0;
+    const victims = [];
+    for (let i = 0; i < this.activeCount && hitCount < maxVictims; i++) {
+      const r = this.racers[this.sortedIndices[i]];
+      if (r.userId === attackerUserId) continue;
+      if (r.launchTimer > 0 || r.shieldTimer > 0 || r.invulnTimer > 0) continue;
+      if (Math.abs(r.meters - centerMeters) <= radiusM) {
+        r.meters = Math.max(0.5, r.meters - pushM);
+        r.vy = 13.5 + Math.min(3.5, pushM * 0.35);
+        r.y = Math.max(r.y, 0.3);
+        r.isGrounded = false;
+        r.tumbleTimer = 0.85;
+        r.invulnTimer = 1.1;
+        r.vx += (r.laneX >= 0 ? 1 : -1) * 5.2;
+        hitCount += 1;
+        victims.push({ x: r.laneX, meters: r.meters, name: r.nickname });
+      }
+    }
+    return { hitCount, blastCenterM: centerMeters, pushM, victims };
   }
 
   scatterNear(centerMeters, radiusM = 7.0, pushM = 2.6) {
@@ -643,11 +713,44 @@ export class CrowdRacerSystem {
       if (r.shieldTimer > 0) r.shieldTimer = Math.max(0, r.shieldTimer - dt);
       if (r.hoverTimer > 0) r.hoverTimer = Math.max(0, r.hoverTimer - dt);
       if (r.draftT > 0) r.draftT = Math.max(0, r.draftT - dt);
+      if (r.spotlightTimer > 0) r.spotlightTimer = Math.max(0, r.spotlightTimer - dt);
       if (r.coinBoostTimer > 0) {
         r.coinBoostTimer = Math.max(0, r.coinBoostTimer - dt);
         if (r.coinBoostTimer <= 0) r.coinBoostMult = 1.0;
       } else if (r.surgeGrace > 0) {
         r.surgeGrace = Math.max(0, r.surgeGrace - dt);
+      }
+
+      if (r.launchTimer > 0) {
+        r.launchTimer = Math.max(0, r.launchTimer - dt);
+        const u = 1.0 - r.launchTimer / Math.max(0.1, r.launchDuration);
+        const ease = 1.0 - Math.pow(1.0 - u, 3);
+        r.meters = Math.min(maxM, r.launchStartM + (r.launchTargetM - r.launchStartM) * ease);
+        r.y = Math.sin(u * Math.PI) * r.launchArcHeight;
+        r.vy = 0;
+        r.isGrounded = false;
+        r.airPose = 1;
+        r.hasFloor = true;
+        r.progressAnchorM = Math.max(r.progressAnchorM, r.meters);
+        r.stuckTimer = 0;
+        r.gaitPhase += Math.PI * 2 * 4.5 * dt;
+
+        const lastIdx = ((r.trailHead - 1 + 12) % 12) * 2;
+        if (r.trailCount === 0 || Math.abs(r.meters - r.trail[lastIdx + 1]) >= 0.4) {
+          const pIdx = r.trailHead * 2;
+          r.trail[pIdx] = r.laneX;
+          r.trail[pIdx + 1] = r.meters;
+          r.trailHead = (r.trailHead + 1) % 12;
+          if (r.trailCount < 12) r.trailCount += 1;
+        }
+        if (particles && Math.random() < 0.45) {
+          particles.burst(r.laneX, r.y + 0.8, -r.meters * WORLD_SCALE, r.spotlightColor || '#fb7185', 2, 3, 5);
+        }
+        if (r.meters >= maxM && !r.finishedAt) {
+          r.finishedAt = elapsed;
+          if (!winnerRacer) winnerRacer = r;
+        }
+        continue;
       }
 
       if (r.meters >= maxM) {
@@ -917,17 +1020,17 @@ export class CrowdRacerSystem {
       }
 
       // 3. Fresnel Shield Aura
-      if ((r.shieldTimer > 0 || r.coinBoostTimer > 0) && auraN < 40) {
+      if ((r.shieldTimer > 0 || r.coinBoostTimer > 0 || r.launchTimer > 0) && auraN < 40) {
         dummy.position.set(interpX, interpY + 1.25, wz);
         dummy.rotation.set(0, elapsed * 2.5, 0);
-        dummy.scale.setScalar(1.1);
+        dummy.scale.setScalar(r.launchTimer > 0 ? 1.35 : 1.1);
         dummy.updateMatrix();
         this.auraInst.setMatrixAt(auraN++, dummy.matrix);
       }
 
       // 4. Dual Jetpack Thruster Flames
-      if ((r.coinBoostTimer > 0 || r.hoverTimer > 0 || r.boostTimer > 0) && flameN + 1 < 80) {
-        const fScale = (0.7 + 0.35 * Math.sin(elapsed * 38 + i)) * (r.coinBoostTimer > 0 ? 1.25 : 0.75);
+      if ((r.coinBoostTimer > 0 || r.hoverTimer > 0 || r.boostTimer > 0 || r.launchTimer > 0) && flameN + 1 < 80) {
+        const fScale = (0.7 + 0.35 * Math.sin(elapsed * 38 + i)) * (r.launchTimer > 0 ? 1.75 : r.coinBoostTimer > 0 ? 1.25 : 0.75);
         for (let s = -1; s <= 1; s += 2) {
           dummy.position.set(interpX + s * 0.1, interpY + 1.22, wz + 0.32);
           dummy.rotation.set(0.55, 0, 0);
@@ -1068,7 +1171,40 @@ export class CrowdRacerSystem {
         sy,
         isLeader: r.rank === 1,
         isReal: r.isReal,
-        boost: r.coinBoostTimer > 0 || r.boostTimer > 0,
+        boost: r.coinBoostTimer > 0 || r.boostTimer > 0 || r.launchTimer > 0,
+      });
+    }
+    return out;
+  }
+
+  getActiveSpotlights(camera, W, H, maxSpots = 3) {
+    const spots = [];
+    for (let i = 0; i < this.activeCount; i++) {
+      const r = this.racers[i];
+      if (r.spotlightTimer <= 0) continue;
+      spots.push(r);
+    }
+    spots.sort((a, b) => b.spotlightTimer - a.spotlightTimer);
+
+    const out = [];
+    for (let i = 0; i < spots.length && out.length < maxSpots; i++) {
+      const r = spots[i];
+      this._projVec.set(r.laneX, r.y + 1.4, -r.meters * WORLD_SCALE);
+      this._projVec.project(camera);
+      if (this._projVec.z >= 1 || this._projVec.z < -1) continue;
+      const sx = (this._projVec.x * 0.5 + 0.5) * W;
+      const sy = (-this._projVec.y * 0.5 + 0.5) * H;
+      if (sx < 40 || sx > 880 || sy < 230 || sy > 1280) continue;
+      out.push({
+        userId: r.userId,
+        name: r.nickname,
+        avatarUrl: r.avatarUrl,
+        emoji: r.spotlightEmoji || '🪙',
+        label: r.spotlightLabel || '+5m FIRLADI!',
+        color: r.spotlightColor || '#fb7185',
+        timer: r.spotlightTimer,
+        sx,
+        sy,
       });
     }
     return out;
