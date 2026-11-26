@@ -105,6 +105,9 @@
         paused,
         isSimulation,
         elapsed,
+        shieldHp = 0,
+        shieldMaxHp = 18,
+        previewDropMeters = 0,
       } = state;
 
       const tr = getStrings(config.language || "tr");
@@ -148,7 +151,8 @@
       this._renderThroneCard(ctx, this.SAFE.right - 244, 260, 244, 76, tr.savior, tr.emptySavior, saviors[0], "#10b981", "#063b2a", avatars, false);
 
       // Center Odometer
-      const pulse = isDanger ? 1 + Math.sin(elapsed * 10) * 0.05 : 1;
+      const hasPreviewHit = previewDropMeters > 0.1;
+      const pulse = isDanger || hasPreviewHit ? 1 + Math.sin(elapsed * 10) * 0.05 : 1;
       ctx.save();
       ctx.translate(this.safeCenter, 294);
       ctx.scale(pulse, pulse);
@@ -159,13 +163,25 @@
       ctx.strokeStyle = "#050814";
       ctx.lineWidth = 8;
       ctx.strokeText(mText, 0, 0);
-      ctx.fillStyle = isDanger ? "#ff3b7f" : "#ffffff";
+      ctx.fillStyle = hasPreviewHit || isDanger ? "#ff3b7f" : "#ffffff";
       ctx.fillText(mText, 0, 0);
       ctx.restore();
 
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      if (comboCount >= 2) {
+      if (shieldHp > 0.1) {
+        ctx.fillStyle = "#38bdf8";
+        ctx.font = "900 18px Segoe UI, sans-serif";
+        ctx.fillText(
+          tr.shieldHp.replace("{hp}", Math.ceil(shieldHp)).replace("{max}", Math.ceil(shieldMaxHp)),
+          this.safeCenter,
+          332
+        );
+      } else if (hasPreviewHit) {
+        ctx.fillStyle = "#fbbf24";
+        ctx.font = "900 18px Segoe UI, sans-serif";
+        ctx.fillText(tr.guaranteedHit.replace("{m}", previewDropMeters.toFixed(1)), this.safeCenter, 332);
+      } else if (comboCount >= 2) {
         ctx.fillStyle = "#fbbf24";
         ctx.font = "900 18px Segoe UI, sans-serif";
         ctx.fillText(tr.combo.replace("{n}", comboCount), this.safeCenter, 332);

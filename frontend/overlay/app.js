@@ -1,6 +1,6 @@
 (function () {
   const params = new URLSearchParams(window.location.search);
-  const isPreview = params.get("preview") === "1";
+  const isPreview = params.get("preview") === "1" || params.get("role") === "preview";
   const role = isPreview ? "preview" : "primary";
 
   const canvas = document.getElementById("game-canvas");

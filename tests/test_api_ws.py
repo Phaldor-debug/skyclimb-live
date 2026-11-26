@@ -30,6 +30,15 @@ def test_rest_endpoints_v3_lease_epoch_moderation_party_preflight(tmp_path: Path
         assert play_page.status_code == 200
         assert "SkyClimb" in play_page.text
 
+        overlay_3d = client.get("/")
+        assert overlay_3d.status_code == 200
+        assert "runner3d.bundle.js" in overlay_3d.text
+        overlay_2d = client.get("/overlay/index2d.html")
+        assert overlay_2d.status_code == 200
+        bundle = client.get("/overlay/dist/runner3d.bundle.js")
+        assert bundle.status_code == 200
+        assert len(bundle.content) > 50000
+
         fav = client.get("/favicon.ico")
         assert fav.status_code == 200
         assert "image/svg+xml" in fav.headers["content-type"]

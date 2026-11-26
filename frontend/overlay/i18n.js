@@ -25,9 +25,11 @@
       paused: "⏸️ OYUN DURAKLATILDI",
       simWatermark: "🧪 SİMÜLASYON",
       defaultCta: "🌹 DÜŞÜR  •  🍩 ROKET  •  💎 ASANSÖR  •  🌌 DEPREM",
-      biomes: ["DEMİR DÖKÜM", "NEON ŞEHİR", "FIRTINA BULUTU", "YÖRÜNGE ZİRVESİ"],
+      biomes: ["GÜNEŞLİ PARKUR", "ŞEKER ŞEHİR", "BULUT KÖPRÜSÜ", "ALTIN ZİRVE"],
       freePush: "💬 !it ile SİS/TAŞ!",
       freeHop: "💬 !tut ile +DESTEK!",
+      shieldHp: "🛡️ KALKAN HP: {hp}m / {max}m",
+      guaranteedHit: "💥 GARANTİ VURUŞ: -{m}m!",
     },
     en: {
       tower: "TOWER",
@@ -49,9 +51,11 @@
       paused: "⏸️ GAME PAUSED",
       simWatermark: "🧪 SIMULATION",
       defaultCta: "🌹 DROP  •  🍩 ROCKET  •  💎 LIFT  •  🌌 BOSS",
-      biomes: ["IRON FOUNDRY", "NEON SKYLINE", "THUNDER STORM", "ORBITAL PEAK"],
+      biomes: ["SUNNY TRACK", "CANDY CITY", "CLOUD BRIDGE", "GOLDEN CROWN"],
       freePush: "💬 Type !push!",
       freeHop: "💬 Type !jump!",
+      shieldHp: "🛡️ SHIELD HP: {hp}m / {max}m",
+      guaranteedHit: "💥 LOCKED HIT: -{m}m!",
     },
     icon: {
       tower: "🏔️",
@@ -76,6 +80,8 @@
       biomes: ["🏭", "🌆", "⛈️", "🌌"],
       freePush: "💬 !push",
       freeHop: "💬 !jump",
+      shieldHp: "🛡️ {hp}/{max}m",
+      guaranteedHit: "💥 -{m}m!",
     },
   };
 

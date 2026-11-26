@@ -1,0 +1,15 @@
+{
+  "name": "skyclimb-live-3d",
+  "version": "4.0.0",
+  "private": true,
+  "description": "SkyClimb V4 3D Fall Guys WebGL2 Runner Overlay",
+  "scripts": {
+    "build": "esbuild frontend/overlay/src3d/main.js --bundle --format=iife --target=chrome103 --minify --outfile=frontend/overlay/dist/runner3d.bundle.js"
+  },
+  "dependencies": {
+    "three": "0.170.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.24.2"
+  }
+}
