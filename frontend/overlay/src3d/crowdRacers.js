@@ -23,6 +23,8 @@ const HELMET_ACCENTS = [
   '#fb923c', '#c084fc', '#f8fafc', '#22d3ee', '#facc15',
 ];
 
+const BOT_MUTED_SLATE = new THREE.Color('#64748b');
+
 const PACK = {
   anchorPct: 0.3,
   catchStart: 3.0,
@@ -267,25 +269,51 @@ export class CrowdRacerSystem {
       g.translate(Math.cos(a) * 0.35, 0.42, Math.sin(a) * 0.35);
       parts.push(g);
     }
+    const haloGeo = new THREE.TorusGeometry(0.92, 0.08, 8, 24);
+    haloGeo.rotateX(Math.PI * 0.5);
+    haloGeo.translate(0, 0.05, 0);
+    parts.push(haloGeo.toNonIndexed());
     const mergedGeo = mergeGeometries(parts, false);
     for (let i = 0; i < parts.length; i++) parts[i].dispose();
     ring.dispose();
     spGeo.dispose();
+    haloGeo.dispose();
 
     const goldMat = curvifyMaterial(
       new THREE.MeshStandardMaterial({
         color: '#fbbf24',
         emissive: '#f59e0b',
-        emissiveIntensity: 0.9,
+        emissiveIntensity: 0.95,
         metalness: 0.85,
         roughness: 0.16,
       }),
-      'v7_leader_crown'
+      'v8_leader_crown'
     );
+    const crownGroup = new THREE.Group();
     const crown = new THREE.Mesh(mergedGeo, goldMat);
     crown.frustumCulled = false;
-    this.scene.add(crown);
-    this.leaderCrownGroup = crown;
+    crownGroup.add(crown);
+
+    const beamGeo = new THREE.CylinderGeometry(0.65, 1.25, 11.0, 14, 1, true);
+    beamGeo.translate(0, 3.2, 0);
+    const beamMat = curvifyMaterial(
+      new THREE.MeshBasicMaterial({
+        color: '#fbbf24',
+        transparent: true,
+        opacity: 0.2,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+      'v8_leader_pillar'
+    );
+    const beamMesh = new THREE.Mesh(beamGeo, beamMat);
+    beamMesh.frustumCulled = false;
+    crownGroup.add(beamMesh);
+
+    this.scene.add(crownGroup);
+    this.leaderCrownGroup = crownGroup;
+    this.leaderCrownMesh = crown;
   }
 
   _initSlots() {
@@ -334,6 +362,8 @@ export class CrowdRacerSystem {
         coinBoostTimer: 0,
         coinBoostMult: 1.0,
         coinsSpent: 0,
+        coinsRecent: 0,
+        giftShieldTimer: 0,
         launchTimer: 0,
         launchDuration: 0.56,
         launchStartM: 0,
@@ -392,6 +422,8 @@ export class CrowdRacerSystem {
       r.hoverTimer = 0;
       r.coinBoostTimer = 0;
       r.coinBoostMult = 1.0;
+      r.coinsRecent = 0;
+      r.giftShieldTimer = 0;
       r.launchTimer = 0;
       r.launchDuration = 0.56;
       r.launchStartM = 0;
@@ -483,6 +515,8 @@ export class CrowdRacerSystem {
     let giftColor = '#22d3ee';
     if (isGift) {
       racer.coinsSpent += giftCoins;
+      racer.coinsRecent = (racer.coinsRecent || 0) + giftCoins;
+      racer.giftShieldTimer = Math.max(racer.giftShieldTimer || 0, 8.0);
       racer.surgeGrace = PACK.graceSec;
       const gName = String(ev.gift_name || '');
       const isRose = /rose|gül|gul/i.test(gName) || giftCoins < 5;
@@ -700,7 +734,8 @@ export class CrowdRacerSystem {
     // 2. O(1) Pack Rubber-Banding parameters (computed from previous tick's sorted ranks)
     const anchorIdx = Math.min(n - 1, Math.floor(n * PACK.anchorPct));
     const packAnchorM = this.racers[this.sortedIndices[anchorIdx]].meters;
-    const leaderM = this.racers[this.leaderSlot].meters;
+    const leaderRacer = this.racers[this.leaderSlot];
+    const leaderM = leaderRacer ? leaderRacer.meters : 0;
     const release = smoothstep(maxM * 0.845, maxM * 0.89, leaderM); // 380m -> 400m at 450m
     const dragScale = 1.0 - release;
     const catchScale = 1.0 - 0.5 * release;
@@ -714,6 +749,8 @@ export class CrowdRacerSystem {
       if (r.hoverTimer > 0) r.hoverTimer = Math.max(0, r.hoverTimer - dt);
       if (r.draftT > 0) r.draftT = Math.max(0, r.draftT - dt);
       if (r.spotlightTimer > 0) r.spotlightTimer = Math.max(0, r.spotlightTimer - dt);
+      if (r.giftShieldTimer > 0) r.giftShieldTimer = Math.max(0, r.giftShieldTimer - dt);
+      if (r.coinsRecent > 0) r.coinsRecent *= Math.pow(0.5, dt / 22.0);
       if (r.coinBoostTimer > 0) {
         r.coinBoostTimer = Math.max(0, r.coinBoostTimer - dt);
         if (r.coinBoostTimer <= 0) r.coinBoostMult = 1.0;
@@ -779,18 +816,29 @@ export class CrowdRacerSystem {
         (!r.isGrounded && r.airMinSpeedM > 0);
       if (gap < 0) {
         const ahead = -gap;
-        const breakawayT = smoothstep(5.5, 11.5, ahead) * (1.0 - release);
+        const allowedLead = r.coinsSpent > 0 ? clamp(2.5 + 1.2 * Math.log10(1 + (r.coinsRecent || 0)), 2.5, 5.2) : 0;
+        const breakawayT = smoothstep(5.5 + allowedLead, 11.5 + allowedLead, ahead) * (1.0 - release);
+        const dampK = r.coinsSpent > 0 ? 0.68 : 0.92;
         if (breakawayT > 0.001) {
-          coinBoost = 1.0 + (coinBoost - 1.0) * (1.0 - breakawayT * 0.92);
-          padBoost = 1.0 + (padBoost - 1.0) * (1.0 - breakawayT * 0.85);
-          hoverBoost = 1.0 + (hoverBoost - 1.0) * (1.0 - breakawayT * 0.9);
+          coinBoost = 1.0 + (coinBoost - 1.0) * (1.0 - breakawayT * dampK);
+          padBoost = 1.0 + (padBoost - 1.0) * (1.0 - breakawayT * 0.82);
+          hoverBoost = 1.0 + (hoverBoost - 1.0) * (1.0 - breakawayT * 0.82);
         }
         if (!isSurging) {
           const graceFactor = r.surgeGrace > 0 ? 1.0 - r.surgeGrace / PACK.graceSec : 1.0;
           band -= PACK.dragMax * smoothstep(PACK.dragStart, PACK.dragFull, ahead) * dragScale * graceFactor;
-        } else if (ahead > 9.5) {
-          band -= 0.18 * smoothstep(9.5, 14.5, ahead) * dragScale;
+        } else if (ahead > 9.5 + allowedLead) {
+          band -= 0.16 * smoothstep(9.5 + allowedLead, 14.5 + allowedLead, ahead) * dragScale;
         }
+      }
+      if (
+        !r.isReal &&
+        leaderRacer &&
+        leaderRacer.giftShieldTimer > 0 &&
+        r.meters > leaderRacer.meters - 1.4 &&
+        r.meters < leaderRacer.meters + 0.5
+      ) {
+        band *= 0.86;
       }
       if (r.draftT > 0) band *= 1.05;
 
@@ -833,6 +881,15 @@ export class CrowdRacerSystem {
       const advice = track.getAIAdvice(r.meters, r.laneX, elapsed, r.skill, r.laneBias);
       const steerRate = r.tumbleTimer > 0 ? 2.5 : 8.5;
       r.laneX += (advice.targetLaneX - r.laneX) * Math.min(1, dt * steerRate);
+      if (
+        !r.isReal &&
+        leaderRacer &&
+        leaderRacer.meters - r.meters > 0.2 &&
+        leaderRacer.meters - r.meters < 2.8 &&
+        Math.abs(r.laneX - leaderRacer.laneX) < 1.8
+      ) {
+        r.laneX += (r.laneX >= leaderRacer.laneX ? 1 : -1) * 2.4 * dt;
+      }
       if (r.vx !== 0) {
         r.laneX += r.vx * dt;
         r.vx *= Math.pow(0.05, dt);
@@ -962,8 +1019,8 @@ export class CrowdRacerSystem {
     const dummy = this._dummy;
     const leader = this.racers[this.leaderSlot];
     const focusM = camCenterM !== null ? camCenterM : leader ? leader.meters : 0;
-    const minVisM = focusM - 28;
-    const maxVisM = focusM + 48;
+    const minVisM = focusM - 22;
+    const maxVisM = focusM + 52;
 
     let visN = 0;
     let decalN = 0;
@@ -983,14 +1040,28 @@ export class CrowdRacerSystem {
       const tumble = r.tumbleTimer > 0 ? clamp(r.tumbleTimer * 2.0, 0, 1) : 0;
       const boost = r.coinBoostTimer > 0 ? 1.5 : r.boostTimer > 0 ? 0.85 : 0;
 
-      // 1. Body instance (authored 2.0u -> scaled x1.2 = 2.4u tall)
+      const isChamp = r.rank === 1;
+      const tierScale = r.isReal
+        ? r.coinsSpent >= 100
+          ? 1.32
+          : r.coinsSpent >= 20
+          ? 1.24
+          : r.coinsSpent >= 1
+          ? 1.16
+          : 1.1
+        : 1.0;
+      const heroScale = Math.min(1.42, tierScale * (isChamp ? 1.08 : 1.0));
+      r.visualScale = heroScale;
+
+      // 1. Progressive Hero Scale Body instance (bots 1.0 -> #1/VIP up to 1.42x)
       dummy.position.set(interpX, interpY, wz);
       dummy.rotation.set(r.tumbleTimer > 0 ? r.tumbleTimer * 10 : 0, 0, clamp(r.vx * 0.05, -0.3, 0.3));
-      dummy.scale.setScalar(1.2);
+      dummy.scale.setScalar(heroScale);
       dummy.updateMatrix();
       this.bodyInst.setMatrixAt(visN, dummy.matrix);
 
       this._colorTmp.set(r.color);
+      if (!r.isReal) this._colorTmp.lerp(BOT_MUTED_SLATE, 0.14);
       this.bodyInst.setColorAt(visN, this._colorTmp);
       const i3 = visN * 3;
       this._colorTmp.set(r.accent);
@@ -1005,9 +1076,10 @@ export class CrowdRacerSystem {
       this._animArray[i4 + 3] = tumble;
       visN += 1;
 
-      // 2. Ground Contact Shadow + Real-Viewer Floor Ring (only over solid deck)
+      // 2. Ground Contact Shadow + Hero Golden Floor Ring (only over solid deck)
       if (r.hasFloor && interpY > -1.0) {
-        const sSize = 1.25 / (1.0 + Math.max(0, interpY) * 0.45);
+        const ringBonus = isChamp ? 1.65 : r.isReal ? 1.18 : 1.0;
+        const sSize = (1.25 * ringBonus) / (1.0 + Math.max(0, interpY) * 0.45);
         dummy.position.set(interpX, 0.02, wz);
         dummy.rotation.set(0, 0, 0);
         dummy.scale.set(sSize, 1, sSize);
@@ -1015,26 +1087,36 @@ export class CrowdRacerSystem {
         this.contactDecalInst.setMatrixAt(decalN, dummy.matrix);
         const d2 = decalN * 2;
         this._decalArray[d2] = Math.exp(-Math.max(0, interpY) * 0.6);
-        this._decalArray[d2 + 1] = r.isReal ? (r.coinsSpent >= 20 ? 2.0 : 1.0) : 0.0;
+        this._decalArray[d2 + 1] = isChamp
+          ? 2.0 + 0.4 * Math.sin(elapsed * 6.0)
+          : r.isReal
+          ? r.coinsSpent >= 20
+            ? 2.0
+            : 1.0
+          : 0.0;
         decalN += 1;
       }
 
       // 3. Fresnel Shield Aura
-      if ((r.shieldTimer > 0 || r.coinBoostTimer > 0 || r.launchTimer > 0) && auraN < 40) {
-        dummy.position.set(interpX, interpY + 1.25, wz);
+      if ((r.shieldTimer > 0 || r.coinBoostTimer > 0 || r.launchTimer > 0 || (isChamp && r.coinsSpent > 0)) && auraN < 40) {
+        dummy.position.set(interpX, interpY + 1.05 * heroScale, wz);
         dummy.rotation.set(0, elapsed * 2.5, 0);
-        dummy.scale.setScalar(r.launchTimer > 0 ? 1.35 : 1.1);
+        dummy.scale.setScalar((r.launchTimer > 0 ? 1.35 : 1.1) * (heroScale / 1.15));
         dummy.updateMatrix();
         this.auraInst.setMatrixAt(auraN++, dummy.matrix);
       }
 
       // 4. Dual Jetpack Thruster Flames
       if ((r.coinBoostTimer > 0 || r.hoverTimer > 0 || r.boostTimer > 0 || r.launchTimer > 0) && flameN + 1 < 80) {
-        const fScale = (0.7 + 0.35 * Math.sin(elapsed * 38 + i)) * (r.launchTimer > 0 ? 1.75 : r.coinBoostTimer > 0 ? 1.25 : 0.75);
+        const vipMult = isChamp || r.coinsSpent >= 20 ? 1.45 : 1.0;
+        const fScale =
+          (0.7 + 0.35 * Math.sin(elapsed * 38 + i)) *
+          (r.launchTimer > 0 ? 1.75 : r.coinBoostTimer > 0 ? 1.25 : 0.75) *
+          vipMult;
         for (let s = -1; s <= 1; s += 2) {
-          dummy.position.set(interpX + s * 0.1, interpY + 1.22, wz + 0.32);
+          dummy.position.set(interpX + s * 0.1 * heroScale, interpY + 1.02 * heroScale, wz + 0.28 * heroScale);
           dummy.rotation.set(0.55, 0, 0);
-          dummy.scale.set(1, fScale, 1);
+          dummy.scale.set(heroScale * 0.85, fScale, heroScale * 0.85);
           dummy.updateMatrix();
           this.jetFlameInst.setMatrixAt(flameN++, dummy.matrix);
         }
@@ -1047,7 +1129,7 @@ export class CrowdRacerSystem {
           const fade = 1 - t / r.trailCount;
           dummy.position.set(r.trail[idx], 0.04, -r.trail[idx + 1] * WORLD_SCALE);
           dummy.rotation.set(0, 0, 0);
-          dummy.scale.set(fade, 1, fade);
+          dummy.scale.set(fade * (isChamp ? 1.35 : 1.0), 1, fade);
           dummy.updateMatrix();
           this.trailInst.setMatrixAt(trailN++, dummy.matrix);
         }
@@ -1055,9 +1137,9 @@ export class CrowdRacerSystem {
 
       // 6. Hero Cape for Top-3 or VIP coin supporters
       if ((r.rank <= 3 || r.coinsSpent >= 20) && capeN < 24) {
-        dummy.position.set(interpX, interpY + 1.78, wz + 0.24);
+        dummy.position.set(interpX, interpY + 1.48 * heroScale, wz + 0.24);
         dummy.rotation.set(0.18, 0, 0);
-        dummy.scale.setScalar(1.1);
+        dummy.scale.setScalar(isChamp ? 1.65 : 1.22);
         dummy.updateMatrix();
         this.capeInst.setMatrixAt(capeN++, dummy.matrix);
       }
@@ -1089,7 +1171,8 @@ export class CrowdRacerSystem {
       const lm = leader.prevMeters + (leader.meters - leader.prevMeters) * alpha;
       const lx = leader.prevLaneX + (leader.laneX - leader.prevLaneX) * alpha;
       const ly = leader.prevY + (leader.y - leader.prevY) * alpha;
-      this.leaderCrownGroup.position.set(lx, ly + 2.75 + Math.sin(elapsed * 5.0) * 0.12, -lm * WORLD_SCALE);
+      const lScale = leader.visualScale || 1.2;
+      this.leaderCrownGroup.position.set(lx, ly + 2.35 * lScale + Math.sin(elapsed * 5.0) * 0.12, -lm * WORLD_SCALE);
       this.leaderCrownGroup.rotation.y = elapsed * 2.6;
     }
   }

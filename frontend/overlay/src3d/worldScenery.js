@@ -498,10 +498,10 @@ export class WorldScenery {
 
     // At most 2 zone scenery groups visible at once
     const norm = Math.max(0, Math.min(1, camFocusM / Math.max(100, totalMeters)));
-    this.zoneGroups[0].visible = norm < 0.34;
-    this.zoneGroups[1].visible = norm >= 0.16 && norm < 0.59;
-    this.zoneGroups[2].visible = norm >= 0.41 && norm < 0.84;
-    this.zoneGroups[3].visible = norm >= 0.66;
+    this.zoneGroups[0].visible = norm < 0.30;
+    this.zoneGroups[1].visible = norm >= 0.21 && norm < 0.54;
+    this.zoneGroups[2].visible = norm >= 0.46 && norm < 0.79;
+    this.zoneGroups[3].visible = norm >= 0.71;
 
     // Animated decorative Metro monorail train gliding past track in zone 2
     if (this.zoneGroups[2].visible) {

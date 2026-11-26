@@ -181,15 +181,15 @@ test('V7.1 road remains visible behind camera/trailing runners, 1 Rose launches 
   track.buildCourse(20261126, 450, 90);
   crowd.resetCourse(0);
 
-  // Road rear-cull invariant: segments in [156, 225] must remain visible when meters=180
+  // Road rear-cull invariant matching V8 Hero-Chase camera: segments in [160, 224] must remain visible when meters=180
   const zoneState = getZoneState(180, 'auto', 450);
   track.update(180, 90, 450, 90, zoneState, null, [], 10, 1 / 60);
-  const rearSegs = track.segments.filter((s) => s.endM >= 156 && s.startM <= 225);
-  assert.ok(rearSegs.length >= 3, 'expected segments overlapping [150, 225]');
+  const rearSegs = track.segments.filter((s) => s.endM >= 160 && s.startM <= 224);
+  assert.ok(rearSegs.length >= 3, 'expected segments overlapping [160, 224]');
   assert.equal(
     rearSegs.every((s) => s.grp.visible === true),
     true,
-    'road behind visible trailing runners ([150, 225]) must stay visible'
+    'road behind visible trailing runners ([160, 224]) must stay visible'
   );
 
   // 1 Rose (1 coin) launches sender +5m forward via ballistic arc within 0.65s
@@ -232,4 +232,25 @@ test('V7.1 road remains visible behind camera/trailing runners, 1 Rose launches 
   assert.ok(blast.hitCount >= 5, `blastRivals should hit nearby pack (got ${blast.hitCount})`);
   assert.equal(attacker.meters, beforeAttackerM, 'attacker must remain untouched');
   assert.equal(victim.meters, 58, 'victim must be knocked back by exact -7m');
+
+  // V8 Hero scaling & gifter shield: high-coin leader scales >= 1.24x and keeps giftShieldTimer > 0
+  crowd.resetCourse(100, 450);
+  const whale = crowd.joinOrBoostViewer(
+    { type: 'gift', user_id: 'whale_vip', username: 'whale', nickname: 'WhaleVIP', gift_name: 'Doughnut', coins: 60, count: 1 },
+    60,
+    { maxM: 450 }
+  );
+  assert.equal(whale.accepted, true);
+  assert.ok(whale.racer.giftShieldTimer > 0, 'coin supporter must receive giftShieldTimer');
+  for (let t = 0; t < 45; t++) {
+    crowd.update(1 / 60, 1 + t / 60, track, 5.0, 450, particles, 1.0);
+  }
+  crowd.syncInstances(2.0, 1.0, whale.racer.meters);
+  assert.ok(whale.racer.visualScale >= 1.24, `coin VIP visualScale must be >= 1.24 (got ${whale.racer.visualScale})`);
+  const isolatedCrowdScene = new THREE.Scene();
+  new CrowdRacerSystem(isolatedCrowdScene, pfpCache, 100);
+  assert.ok(
+    isolatedCrowdScene.children.length <= 10,
+    `CrowdRacerSystem must keep <= 10 own scene children (got ${isolatedCrowdScene.children.length})`
+  );
 });
