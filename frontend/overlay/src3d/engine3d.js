@@ -12,6 +12,7 @@ import { TrackSystem, WORLD_SCALE } from './track.js';
 import { RunnerMascot3D } from './runner.js';
 import { ParticlePool3D } from './particles3d.js';
 import { ImpactDirector } from './impactDirector.js';
+import { ViewerRacerSwarm } from './viewerRacers.js';
 
 export class SkyClimb3DEngine {
   constructor(webglCanvas, hudCanvas, avatarCache, audioEngine, options = {}) {
@@ -40,7 +41,7 @@ export class SkyClimb3DEngine {
     this.config = {
       tower_height_meters: 100,
       checkpoint_interval: 25,
-      uninterrupted_climb_seconds: 150,
+      uninterrupted_climb_seconds: 55,
       base_rose_drop_min: 2.0,
       base_rose_drop_max: 15.0,
       max_boulders_on_screen: 25,
@@ -58,7 +59,7 @@ export class SkyClimb3DEngine {
       like_turbo_per_like: 1.4,
       combo_window_sec: 2.5,
       boss_pierces_shield: true,
-      cta_text: '🌹 DÜŞÜR  •  🍩 ROKET  •  💎 ASANSÖR  •  🌌 DEPREM',
+      cta_text: '💬 YAZ=YARIŞA KATIL • 🌹 DÜŞÜR • 🍩 ROKET • 🌌 BOSS',
       stream_title: 'SABOTAJ PARKURU',
       streamer_name: 'Yayıncı',
       language: 'tr',
@@ -179,8 +180,8 @@ export class SkyClimb3DEngine {
 
     this._rebuildEnvironment();
 
-    this.camera = new THREE.PerspectiveCamera(56, this.W / this.H, 0.3, 500);
-    this.camera.position.set(0.55, 3.85, 10.6);
+    this.camera = new THREE.PerspectiveCamera(58, this.W / this.H, 0.3, 500);
+    this.camera.position.set(0.55, 4.4, 11.4);
 
     this.skyDome = createSkyDome();
     this.scene.add(this.skyDome.mesh);
@@ -205,9 +206,11 @@ export class SkyClimb3DEngine {
 
     this.pfpCache = new PfpTextureCache(64);
     this.particles = new ParticlePool3D(this.scene);
-    this.track = new TrackSystem(this.scene, this.pfpCache);
+    this.track = new TrackSystem(this.scene, this.pfpCache, this.particles);
     this.runner = new RunnerMascot3D(this.scene);
+    this.racers = new ViewerRacerSwarm(this.scene, this.pfpCache);
     this.director = new ImpactDirector(this.scene, this.pfpCache, this.particles);
+    this._racerWinAnnounced = false;
 
     // Optional half-res Bloom composer on Tier 0 only (skip in preview iframe to save OBS VRAM)
     this.composer = null;
@@ -382,6 +385,7 @@ export class SkyClimb3DEngine {
     this.pfpCache.setSafeMode(nextSafe);
     if (nextSafe && !prevSafe) {
       this.track.resetScarTextures();
+      this.racers.resetTextures();
       this.director.pfpMat.map = this.pfpCache.defaultTexture;
     }
     if (this.avatars && typeof this.avatars.setSafeMode === 'function') {
@@ -394,6 +398,7 @@ export class SkyClimb3DEngine {
 
   applySnapshot(snap) {
     if (!snap) return;
+    const prevSeed = this.worldSeed;
     if (typeof snap.reset_epoch === 'number') this.resetEpoch = snap.reset_epoch;
     if (typeof snap.world_seed === 'number') this.worldSeed = snap.world_seed;
     if (typeof snap.tower_level === 'number') this.towerLevel = Math.max(1, snap.tower_level);
@@ -408,10 +413,15 @@ export class SkyClimb3DEngine {
     if (Array.isArray(snap.saboteurs)) this.saboteurs = snap.saboteurs;
     if (Array.isArray(snap.saviors)) this.saviors = snap.saviors;
     if (snap.adapter_status) this.isSimulation = snap.adapter_status.mode === 'mock';
+    if (this.worldSeed !== prevSeed) {
+      this.track.buildCourse(this.worldSeed, this.config.tower_height_meters || 100, this.config.checkpoint_interval || 25);
+    }
     if (typeof snap.current_meters === 'number') {
       const clamped = this.clamp(snap.current_meters, 0, this.config.tower_height_meters);
       this.director.clearActiveStrikes();
       this.runner.reset(clamped, WORLD_SCALE);
+      this.racers.resetCourse(clamped);
+      this._racerWinAnnounced = false;
       this._syncSceneToMeters(0);
     }
   }
@@ -432,12 +442,14 @@ export class SkyClimb3DEngine {
     if (data.action === 'scrub_avatars') {
       this.pfpCache.clearAllNonDefault();
       this.track.resetScarTextures();
+      this.racers.resetTextures();
       this.director.pfpMat.map = this.pfpCache.defaultTexture;
       return;
     }
 
     this.pfpCache.redactKeys(keys);
     this.director.redactKeys(keys);
+    this.racers.redactKeys(keys);
     this.track.resetScarTextures();
     if (!keys.length) return;
 
@@ -487,6 +499,7 @@ export class SkyClimb3DEngine {
       this.director.reset();
       this._lastWonLevel = Math.min(this._lastWonLevel, Math.max(0, this.towerLevel - 1));
       this.runner.reset(target, WORLD_SCALE);
+      this.racers.resetCourse(target);
       this.checkpointMeters = Math.floor(target / this.config.checkpoint_interval) * this.config.checkpoint_interval;
       this._syncSceneToMeters(0);
     } else if (act === 'test_checkpoint') {
@@ -494,6 +507,7 @@ export class SkyClimb3DEngine {
       this.director.reset();
       this._lastWonLevel = Math.min(this._lastWonLevel, Math.max(0, this.towerLevel - 1));
       this.runner.reset(cp, WORLD_SCALE);
+      this.racers.resetCourse(cp);
       this.checkpointMeters = cp;
       this._syncSceneToMeters(0);
       this.particles.burst(0, 1.5, -cp * WORLD_SCALE, '#10b981', 28);
@@ -503,6 +517,7 @@ export class SkyClimb3DEngine {
       this.director.reset();
       this._lastWonLevel = Math.min(this._lastWonLevel, Math.max(0, this.towerLevel - 1));
       this.runner.reset(target, WORLD_SCALE);
+      this.racers.resetCourse(target);
       this._syncSceneToMeters(0);
     } else if (act === 'test_fever') {
       this.feverCharge = 100;
@@ -552,9 +567,12 @@ export class SkyClimb3DEngine {
     this.pendingScars = [];
     this.pendingHighlights = [];
     this._lastWonLevel = Math.min(this._lastWonLevel, Math.max(0, this.towerLevel - 1));
+    this._racerWinAnnounced = false;
     this.director.reset();
     this.particles.reset();
+    this.track.buildCourse(this.worldSeed, this.config.tower_height_meters || 100, this.config.checkpoint_interval || 25);
     this.runner.reset(0, WORLD_SCALE);
+    this.racers.resetCourse(0);
     this.hud.reset();
     this.ego.reset();
     this._syncSceneToMeters(0);
@@ -603,6 +621,9 @@ export class SkyClimb3DEngine {
       return;
     }
     this.lastViewerEventAt = this.elapsed;
+    if (ev.user_id && ['gift', 'like', 'follow', 'share', 'comment'].includes(ev.type)) {
+      this.racers.joinOrBoostViewer(ev, this.runner.meters);
+    }
 
     if (ev.type === 'gift') {
       this._updateLocalLeaderboard(ev);
@@ -655,9 +676,12 @@ export class SkyClimb3DEngine {
         return;
       }
 
-      // 100% Guaranteed Knockback Sabotage!
+      // 100% Guaranteed Knockback Sabotage + Barrel Wave + Crowd Scatter!
       this.comboCount += 1;
       this.comboTimer = this.config.combo_window_sec || 2.5;
+      const isBossGift = eff === 'earthquake_boss';
+      this.track.spawnGiftBarrelWave(this.runner.meters, isBossGift ? 3 : 1, isBossGift);
+      this.racers.scatterNear(this.runner.meters, 5.5, isBossGift ? 4.0 : 2.2, this.particles);
       this.director.scheduleSabotage(ev, this);
       return;
     }
@@ -769,7 +793,10 @@ export class SkyClimb3DEngine {
 
     const maxM = this.config.tower_height_meters || 100;
     const speedMult = this.feverMode === 'HYPER' ? 2.45 : this.feverMode === 'TURBO' ? 1.55 : 1.0;
-    const baseSpeed = maxM / Math.max(30, this.config.uninterrupted_climb_seconds || 150);
+    const baseSpeed = maxM / Math.max(30, this.config.uninterrupted_climb_seconds || 55);
+
+    let aiAdvice = { targetLaneX: this.runner.laneX, shouldJump: false };
+    let ground = { hasFloor: true, floorY: 0, isJumpPad: false };
 
     if (this.runner.state === 'CELEBRATE') {
       if (Math.random() < 0.25) {
@@ -780,13 +807,17 @@ export class SkyClimb3DEngine {
         this.worldSeed = (this.worldSeed * 1664525 + 1013904223) >>> 0;
         this.checkpointMeters = 0;
         this.lastFall = null;
+        this._racerWinAnnounced = false;
         this.director.reset();
+        this.track.buildCourse(this.worldSeed, maxM, this.config.checkpoint_interval || 25);
         this.runner.reset(0, WORLD_SCALE);
+        this.racers.resetCourse(0);
         this.hud.pushBanner(`PARKUR #${this.towerLevel} BAŞLADI!`, 'Yeni yarışa hazır ol! 🏃', '', 'lvl', '#00f0ff', 2.4, 3);
       }
     } else if (this.runner.state !== 'TUMBLE' && this.runner.state !== 'STUNNED') {
-      const jetMult = this.runner.state === 'JETPACK' ? 2.4 : 1.0;
+      const jetMult = this.runner.state === 'JETPACK' ? 2.35 : 1.0;
       const chillMult = this.runner.freezeTimer > 0 ? 0.55 : 1.0;
+      const prevM = this.runner.meters;
       this.runner.meters = Math.min(maxM, this.runner.meters + baseSpeed * speedMult * jetMult * chillMult * dt);
       if (this.runner.meters > this.highestMeters) this.highestMeters = this.runner.meters;
 
@@ -797,6 +828,49 @@ export class SkyClimb3DEngine {
         this.particles.burst(0, 2.0, -nextCp * WORLD_SCALE, '#10b981', 26);
         this.director.spawnPopup(this.runner, `CHECKPOINT ${nextCp}m 🔒`, '#10b981', 32);
         if (this.audio) this.audio.playCheckpoint();
+      }
+
+      const isNearDanger = prevM >= maxM * 0.8;
+      aiAdvice = this.track.getAIAdvice(this.runner.meters, this.runner.laneX, this.elapsed, isNearDanger ? 0.72 : 0.84);
+      ground = this.track.sampleGround(this.runner.meters, this.runner.laneX);
+
+      if (this.runner.state === 'WALK') {
+        if (ground.fragileSeg && this.runner.y <= 0.15) {
+          this.track.shatterGlass(ground.fragileSeg, this.particles);
+          if (this.audio) this.audio.playHit('sabotage_small');
+        }
+        // Sky-gap void fall recovery
+        if (this.runner.y < -2.3) {
+          this.runner.meters = Math.max(this.checkpointMeters, this.runner.meters - 3.0);
+          this.runner.y = 1.6;
+          this.runner.vy = 4.5;
+          this.runner.triggerObstacleHit(0.42);
+          this.addTrauma(0.3);
+          this.director.spawnPopup(this.runner, '😱 BOŞLUĞA DÜŞTÜ!', '#ff3b7f', 30);
+          this.particles.burst(this.runner.laneX, 0.4, -this.runner.meters * WORLD_SCALE, '#ff3b7f', 18);
+          if (this.audio) this.audio.playHit('sabotage_small');
+        } else if (this.runner.obstacleInvuln <= 0) {
+          const col = this.track.checkObstacleCollisions(this.runner.meters, this.runner.laneX, this.runner.y, this.elapsed);
+          if (col.hit) {
+            if (this.director.shieldHp > 0.1) {
+              this.director.shieldHp = Math.max(0, this.director.shieldHp - col.pushMeters * 0.55);
+              this.runner.shieldFlashTimer = 0.25;
+              this.runner.obstacleInvuln = 0.85;
+              this.director.spawnPopup(this.runner, '🛡️ KALKAN KORUDU!', '#38bdf8', 28);
+              this.particles.burst(this.runner.laneX, this.runner.y + 1.2, -this.runner.meters * WORLD_SCALE, '#38bdf8', 16);
+              if (this.audio) this.audio.playShieldDeflect();
+            } else {
+              this.runner.meters = Math.max(this.checkpointMeters, this.runner.meters - col.pushMeters);
+              this.runner.triggerObstacleHit(0.46);
+              this.addTrauma(0.36);
+              const lbl =
+                col.kind === 'barrel' ? '🛢️ VARİL ÇARPTI!' : col.kind === 'sweeper' ? '💥 SÜPÜRÜCÜ!' : '🔨 BALYOZ!';
+              this.director.spawnPopup(this.runner, lbl, '#ff3b7f', 31);
+              this.particles.burst(this.runner.laneX, this.runner.y + 1.0, -this.runner.meters * WORLD_SCALE, '#ff3b7f', 20);
+              if (this.audio) this.audio.playHit('sabotage_small');
+            }
+          }
+        }
       }
 
       if (this.runner.meters >= maxM - 0.05 && this.towerLevel > this._lastWonLevel) {
@@ -813,14 +887,24 @@ export class SkyClimb3DEngine {
 
     const isDanger = this.runner.meters >= maxM * 0.8 && this.runner.state !== 'CELEBRATE';
     this.director.update(dt, this);
-    const stepped = this.runner.update(dt, this.elapsed, WORLD_SCALE, {
+    const racerWinner = this.racers.update(dt, this.elapsed, this.track, this.runner.meters, baseSpeed, maxM, this.particles);
+    if (racerWinner && !this._racerWinAnnounced && this.runner.state !== 'CELEBRATE') {
+      this._racerWinAnnounced = true;
+      this.hud.pushBanner(`🏆 ${racerWinner.nickname} ÖNDE BİTİRDİ!`, 'İzleyici EGO’yu geçti!', racerWinner.avatarUrl, racerWinner.userId, '#fbbf24', 2.4, 3);
+    }
+
+    const runnerEvents = this.runner.update(dt, this.elapsed, WORLD_SCALE, {
       shieldHp: this.director.shieldHp,
       shieldMaxHp: this.director.shieldMaxHp,
       speedMult,
       hasSpeech: Boolean(this.ego.activeBubble),
       isDanger,
+      ground,
+      shouldJump: aiAdvice.shouldJump,
+      targetLaneX: aiAdvice.targetLaneX,
     });
-    if (stepped && this.audio) this.audio.playStep('metal');
+    if (runnerEvents && runnerEvents.justStepped && this.audio) this.audio.playStep('metal');
+    if (runnerEvents && runnerEvents.padLaunched && this.audio) this.audio.playCheckpoint();
     this.particles.update(dt, this.elapsed);
     this._syncSceneToMeters(dt);
   }
@@ -850,7 +934,7 @@ export class SkyClimb3DEngine {
     this.fog.color.copy(zone.fog).lerp(nextZone.fog, blend);
 
     const targetFov =
-      this.runner.state === 'JETPACK' || this.feverMode === 'HYPER' ? 70 : this.feverMode === 'TURBO' ? 63 : 56;
+      this.runner.state === 'JETPACK' || this.feverMode === 'HYPER' ? 70 : this.feverMode === 'TURBO' ? 63 : 58;
     if (dt > 0) {
       this.fovImpulse *= Math.pow(0.02, dt);
       this.currentFov = this.lerp(this.currentFov, targetFov + this.fovImpulse, Math.min(1, dt * 8));
@@ -868,13 +952,13 @@ export class SkyClimb3DEngine {
     const sx = shake > 0 ? (Math.random() - 0.5) * shake : 0;
     const sy = shake > 0 ? (Math.random() - 0.5) * shake : 0;
 
-    // Calibrated TikTok 9:16 Safe-Zone chase camera (EGO centered ~487px, feet ~1202px < 1320 chat limit)
+    // Calibrated TikTok 9:16 Safe-Zone wide obstacle view (EGO feet ~1257px < 1320 chat limit)
     const rz = this.runner.root.position.z;
     const camX = this.runner.root.position.x * 0.35 + 0.55 + sx;
-    const camY = 3.85 + sy;
-    const camZ = rz + 10.6;
+    const camY = 4.4 + sy;
+    const camZ = rz + 11.4;
     this.camera.position.set(camX, camY, camZ);
-    this.camera.lookAt(this.runner.root.position.x * 0.25 + 0.1, -0.75, rz - 10.5);
+    this.camera.lookAt(this.runner.root.position.x * 0.25 + 0.1, -0.5, rz - 13.0);
     this.camera.rotation.z += this.trackRoll;
 
     this.skyDome.mesh.position.copy(this.camera.position);
@@ -951,9 +1035,29 @@ export class SkyClimb3DEngine {
         shieldHp: this.director.shieldHp,
         shieldMaxHp: this.director.shieldMaxHp,
         previewDropMeters: this.director.getPreviewDropMeters(),
+        raceStandings: this.racers.getStandings(this.runner.meters, 'EGO'),
       },
       this.avatars
     );
+
+    // Compact 2D Nameplates over closest visible 3D viewer racers
+    const badges = this.racers.getProjectedBadges(this.camera, this.W, this.H, this.runner.meters);
+    for (let i = 0; i < badges.length; i++) {
+      const b = badges[i];
+      const lbl = this.graphemeTruncate(b.name, 10);
+      ctx.save();
+      ctx.font = '800 13px Segoe UI, sans-serif';
+      const tw = ctx.measureText(lbl).width + 16;
+      ctx.fillStyle = b.boost ? 'rgba(6, 182, 212, 0.88)' : 'rgba(8, 12, 26, 0.72)';
+      ctx.beginPath();
+      ctx.roundRect(b.sx - tw / 2, b.sy - 12, tw, 22, 8);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(lbl, b.sx, b.sy - 1);
+      ctx.restore();
+    }
 
     // 3D-projected Comic Speech Bubble above EGO's head
     if (this.ego.activeBubble && this.ego.activeBubble.text) {

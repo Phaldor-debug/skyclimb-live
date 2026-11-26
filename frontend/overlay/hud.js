@@ -109,6 +109,7 @@
         shieldHp = 0,
         shieldMaxHp = 18,
         previewDropMeters = 0,
+        raceStandings = [],
       } = state;
 
       const tr = getStrings(config.language || "tr");
@@ -282,8 +283,11 @@
         ctx.restore();
       }
 
-      // 6. Left Altitude Ruler (x: 44..106, y: 500..1220)
+      // 6. Left Altitude Ruler (x: 24..116, y: 500..1220) + Top-3 Race Standings (top-right inside Safe Zone)
       this._renderAltitudeRuler(ctx, meters, highestMeters, checkpointMeters, maxM, config.checkpoint_interval, lastFall);
+      if (Array.isArray(raceStandings) && raceStandings.length > 0) {
+        this._renderRaceStandings(ctx, raceStandings);
+      }
 
       // 7. Lower Safe Comment Toasts (y: 1205..1308 — never hides tower action!)
       for (let i = 0; i < this.commentBlocks.length; i++) {
@@ -541,6 +545,41 @@
       ctx.lineTo(rx + 4, curY + 8);
       ctx.closePath();
       ctx.fill();
+      ctx.restore();
+    }
+
+    _renderRaceStandings(ctx, standings) {
+      const x = this.SAFE.right - 208;
+      const y = 502;
+      const w = 200;
+      const h = 28 + standings.length * 26;
+      ctx.save();
+      ctx.fillStyle = "rgba(8, 12, 26, 0.72)";
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, 14);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.18)";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.fillStyle = "#fbbf24";
+      ctx.font = "900 12px Segoe UI, sans-serif";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText("🏁 YARIŞ SIRALAMASI", x + 12, y + 14);
+
+      const medals = ["🥇", "🥈", "🥉"];
+      for (let i = 0; i < standings.length && i < 3; i++) {
+        const s = standings[i];
+        const ry = y + 36 + i * 25;
+        ctx.fillStyle = s.isEgo ? "#ff477e" : "#f8fafc";
+        ctx.font = s.isEgo ? "900 13px Segoe UI, sans-serif" : "700 13px Segoe UI, sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillText(`${medals[i]} ${graphemeTruncate(s.name, 10)}`, x + 10, ry, 130);
+        ctx.textAlign = "right";
+        ctx.fillStyle = s.isEgo ? "#fbbf24" : "#38bdf8";
+        ctx.fillText(`${Math.floor(s.meters)}m`, x + w - 10, ry);
+      }
       ctx.restore();
     }
 

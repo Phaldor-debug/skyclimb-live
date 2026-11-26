@@ -344,6 +344,7 @@ export class ImpactDirector {
       : this.pfpCache.getTexture(st.avatarUrl, st.userId || st.nickname);
     this.pfpSprite.position.set(0, st.tier >= 3 ? 3.25 : st.tier === 2 ? 3.05 : 1.55, 0);
 
+    const yBase = Math.max(0, runner.y || 0);
     this.targetRing.visible = true;
     this.targetRing.position.set(runner.root.position.x, 0.06, rz);
     this.targetRing.scale.setScalar(1.42 - prog * 0.42);
@@ -353,13 +354,13 @@ export class ImpactDirector {
     if (st.tier === 1) {
       const xOff = -1.85 + prog * 1.65;
       const zOff = -3.2 + prog * 2.4;
-      this.weaponRoot.position.set(runner.root.position.x + xOff, 1.32, rz + zOff);
+      this.weaponRoot.position.set(runner.root.position.x + xOff, yBase + 1.32, rz + zOff);
       this.weaponRoot.rotation.set(0, 0.35 * (1 - prog), 0);
     } else if (st.tier === 2 || st.tier === 3) {
-      this.weaponRoot.position.set(runner.root.position.x - 0.5 * (1 - prog), 1.05, rz - 1.0);
+      this.weaponRoot.position.set(runner.root.position.x - 0.5 * (1 - prog), yBase + 1.05, rz - 1.0);
       this.weaponRoot.rotation.set(-1.4 + prog * 1.4, 0, -0.25 * (1 - prog));
     } else {
-      this.weaponRoot.position.set(runner.root.position.x, (1 - prog) * 6.5 + 0.45, rz - 0.6);
+      this.weaponRoot.position.set(runner.root.position.x, yBase + (1 - prog) * 6.5 + 0.45, rz - 0.6);
       this.weaponRoot.rotation.set(0, 0, 0);
     }
   }

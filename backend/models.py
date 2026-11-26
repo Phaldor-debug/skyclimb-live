@@ -186,7 +186,7 @@ class TeamConfig(BaseModel):
 class GameConfig(BaseModel):
     tower_height_meters: int = Field(default=100, ge=50, le=500)
     checkpoint_interval: int = Field(default=25, ge=10, le=100)
-    uninterrupted_climb_seconds: float = Field(default=150.0, ge=30.0, le=600.0)
+    uninterrupted_climb_seconds: float = Field(default=55.0, ge=30.0, le=600.0)
     base_rose_drop_min: float = Field(default=2.0, ge=0.5, le=25.0)
     base_rose_drop_max: float = Field(default=15.0, ge=2.0, le=50.0)
     max_boulders_on_screen: int = Field(default=25, ge=5, le=60)
@@ -205,7 +205,7 @@ class GameConfig(BaseModel):
     combo_window_sec: float = Field(default=2.5, ge=0.5, le=10.0)
     boss_pierces_shield: bool = True
     cta_text: str = Field(
-        default="🌹 DÜŞÜR  •  🍩 ROKET  •  💎 ASANSÖR  •  🌌 DEPREM",
+        default="💬 YAZ=YARIŞA KATIL • 🌹 DÜŞÜR • 🍩 ROKET • 🌌 BOSS",
         max_length=120,
     )
     stream_title: str = Field(default="SABOTAJ KULESİ", max_length=80)

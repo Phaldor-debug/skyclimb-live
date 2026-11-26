@@ -233,6 +233,12 @@ export class RunnerMascot3D {
     this.state = 'WALK';
     this.meters = 0;
     this.laneX = 0;
+    this.targetLaneX = 0;
+    this.y = 0;
+    this.vy = 0;
+    this.isGrounded = true;
+    this.jumpCooldown = 0;
+    this.obstacleInvuln = 0;
     this.stateTimer = 0;
     this.freezeTimer = 0;
     this.shieldFlashTimer = 0;
@@ -244,13 +250,19 @@ export class RunnerMascot3D {
     this._prevGaitSin = 0;
   }
 
-  reset(meters = 0, worldScale = 1.8) {
+  reset(meters = 0, worldScale = 3.4) {
     this.meters = meters;
     this.state = 'WALK';
     this.stateTimer = 0;
     this.freezeTimer = 0;
     this.shieldFlashTimer = 0;
     this.laneX = 0;
+    this.targetLaneX = 0;
+    this.y = 0;
+    this.vy = 0;
+    this.isGrounded = true;
+    this.jumpCooldown = 0;
+    this.obstacleInvuln = 0;
     this.squashY = 1;
     this.headYaw = 0;
     this.headGroup.rotation.y = 0;
@@ -265,6 +277,23 @@ export class RunnerMascot3D {
     this.jetpack.visible = false;
   }
 
+  jump(velocity = 13.6) {
+    if (!this.isGrounded || this.jumpCooldown > 0 || this.state !== 'WALK') return false;
+    this.vy = velocity;
+    this.isGrounded = false;
+    this.jumpCooldown = 0.24;
+    this.squashY = 1.28;
+    return true;
+  }
+
+  triggerObstacleHit(duration = 0.48) {
+    this.state = 'TUMBLE';
+    this.kbDuration = duration;
+    this.kbElapsed = 0;
+    this.obstacleInvuln = 0.85;
+    this.squashY = 0.72;
+  }
+
   triggerKnockback(duration = 0.48) {
     this.state = 'TUMBLE';
     this.kbDuration = duration;
@@ -275,72 +304,129 @@ export class RunnerMascot3D {
   triggerJetpack(duration = 4.2) {
     this.state = 'JETPACK';
     this.stateTimer = duration;
+    this.y = Math.max(this.y, 2.2);
+    this.vy = 0;
   }
 
   triggerElevator(duration = 1.1) {
     this.state = 'ELEVATOR';
     this.stateTimer = duration;
+    this.y = Math.max(this.y, 1.8);
+    this.vy = 0;
   }
 
   triggerCelebrate(duration = 5.0) {
     this.state = 'CELEBRATE';
     this.stateTimer = duration;
+    this.y = 0;
+    this.vy = 0;
   }
 
   getHeadWorldPos(target) {
     return target.set(this.root.position.x, this.root.position.y + 2.55, this.root.position.z);
   }
 
-  update(dt, elapsed, worldScale, { shieldHp, shieldMaxHp, speedMult, hasSpeech, isDanger }) {
+  update(dt, elapsed, worldScale, { shieldHp, shieldMaxHp, speedMult, hasSpeech, isDanger, ground = null, shouldJump = false, targetLaneX = null }) {
     if (this.freezeTimer > 0) this.freezeTimer = Math.max(0, this.freezeTimer - dt);
     if (this.shieldFlashTimer > 0) this.shieldFlashTimer = Math.max(0, this.shieldFlashTimer - dt);
+    if (this.jumpCooldown > 0) this.jumpCooldown = Math.max(0, this.jumpCooldown - dt);
+    if (this.obstacleInvuln > 0) this.obstacleInvuln = Math.max(0, this.obstacleInvuln - dt);
 
     const freezeFactor = this.freezeTimer > 0 ? 0.55 : 1.0;
-    this.gaitPhase += dt * (11.5 * speedMult * freezeFactor);
+    this.gaitPhase += dt * (14.5 * speedMult * freezeFactor);
     const curGaitSin = Math.sin(this.gaitPhase);
-    const justStepped = this.state === 'WALK' && ((this._prevGaitSin < 0 && curGaitSin >= 0) || (this._prevGaitSin > 0 && curGaitSin <= 0));
+    const justStepped =
+      this.state === 'WALK' &&
+      this.isGrounded &&
+      ((this._prevGaitSin < 0 && curGaitSin >= 0) || (this._prevGaitSin > 0 && curGaitSin <= 0));
     this._prevGaitSin = curGaitSin;
     this.squashY += (1.0 - this.squashY) * Math.min(1, dt * 12);
 
-    let yOffset = 0;
+    let yOffset = this.y;
     let pitch = 0;
     let roll = 0;
-    let yawTarget = hasSpeech ? Math.PI * 0.68 : 0.65; // Clean 3/4 look without body clipping!
+    let yawTarget = hasSpeech ? Math.PI * 0.68 : 0.52;
+    let jumped = false;
+    let padLaunched = false;
 
     if (this.state === 'TUMBLE') {
       this.kbElapsed += dt;
       const p = Math.min(1, this.kbElapsed / Math.max(0.25, this.kbDuration));
       yOffset = Math.sin(p * Math.PI) * 2.4;
-      pitch = p * Math.PI * 2.0; // Dramatic backward flip!
-      yawTarget = Math.PI; // Faces camera mid-tumble!
+      this.y = 0;
+      this.vy = 0;
+      this.isGrounded = true;
+      pitch = p * Math.PI * 2.0;
+      yawTarget = Math.PI;
       if (p >= 1) {
         this.state = 'STUNNED';
-        this.stateTimer = 0.25;
+        this.stateTimer = 0.22;
       }
     } else if (this.state === 'STUNNED') {
       this.stateTimer -= dt;
+      yOffset = 0;
       roll = Math.sin(elapsed * 22) * 0.22;
       yawTarget = Math.PI * 0.9;
       if (this.stateTimer <= 0) this.state = 'WALK';
     } else if (this.state === 'JETPACK') {
       this.stateTimer -= dt;
-      yOffset = 1.6 + Math.sin(elapsed * 10) * 0.22;
+      this.y = 2.4 + Math.sin(elapsed * 10) * 0.22;
+      yOffset = this.y;
       pitch = -0.35;
-      if (this.stateTimer <= 0) this.state = 'WALK';
+      if (this.stateTimer <= 0) {
+        this.state = 'WALK';
+        this.y = 1.6;
+        this.vy = 0;
+        this.isGrounded = false;
+      }
     } else if (this.state === 'ELEVATOR') {
       this.stateTimer -= dt;
-      yOffset = 1.1 + Math.sin(elapsed * 24) * 0.25;
-      if (this.stateTimer <= 0) this.state = 'WALK';
+      this.y = 1.8 + Math.sin(elapsed * 24) * 0.22;
+      yOffset = this.y;
+      if (this.stateTimer <= 0) {
+        this.state = 'WALK';
+        this.y = 1.2;
+        this.vy = 0;
+        this.isGrounded = false;
+      }
     } else if (this.state === 'CELEBRATE') {
       this.stateTimer -= dt;
       yOffset = Math.abs(Math.sin(elapsed * 8)) * 1.1;
       yawTarget = Math.PI;
     } else {
-      // Energetic Fall Guys waddle & stride
-      yOffset = Math.abs(Math.sin(this.gaitPhase)) * 0.28;
-      roll = Math.sin(this.gaitPhase) * 0.14;
-      pitch = -0.14;
-      this.laneX = Math.sin(elapsed * 1.4) * 0.55;
+      // Active Walk/Run with lane weaving & real vertical jump physics
+      if (typeof targetLaneX === 'number') {
+        this.targetLaneX = Math.max(-2.6, Math.min(2.6, targetLaneX));
+      } else {
+        this.targetLaneX = Math.sin(elapsed * 1.5) * 1.2;
+      }
+      const laneDiff = this.targetLaneX - this.laneX;
+      this.laneX += laneDiff * Math.min(1, dt * 8.5);
+      roll = Math.max(-0.28, Math.min(0.28, -laneDiff * 0.14)) + (this.isGrounded ? Math.sin(this.gaitPhase) * 0.11 : 0);
+      pitch = this.isGrounded ? -0.18 : Math.max(-0.45, Math.min(0.35, -this.vy * 0.025));
+
+      if (shouldJump && this.jump(13.6)) {
+        jumped = true;
+      }
+
+      this.vy -= 32.0 * dt;
+      this.y += this.vy * dt;
+      const g = ground || { hasFloor: true, floorY: 0, isJumpPad: false };
+      if (g.hasFloor && this.y <= g.floorY + 0.05 && this.vy <= 0) {
+        if (!this.isGrounded && this.vy < -4) this.squashY = 0.72;
+        this.y = g.floorY;
+        this.vy = 0;
+        this.isGrounded = true;
+        if (g.isJumpPad) {
+          this.vy = 16.2;
+          this.isGrounded = false;
+          this.squashY = 1.32;
+          padLaunched = true;
+        }
+      } else if (!g.hasFloor || this.y > g.floorY + 0.08) {
+        this.isGrounded = false;
+      }
+      yOffset = this.y + (this.isGrounded ? Math.abs(Math.sin(this.gaitPhase)) * 0.22 : 0);
     }
 
     // Smooth head turn
@@ -415,6 +501,6 @@ export class RunnerMascot3D {
     } else {
       this.shieldMesh.visible = false;
     }
-    return justStepped;
+    return { justStepped, jumped, padLaunched };
   }
 }

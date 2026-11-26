@@ -29,7 +29,7 @@ from backend.session_store import SessionStore
 CHAOS_PRESETS: dict[str, dict[str, Any]] = {
     "sakin": {
         "label": "Sakin Akış",
-        "uninterrupted_climb_seconds": 190.0,
+        "uninterrupted_climb_seconds": 70.0,
         "base_rose_drop_min": 1.5,
         "base_rose_drop_max": 9.0,
         "like_turbo_per_like": 1.8,
@@ -38,7 +38,7 @@ CHAOS_PRESETS: dict[str, dict[str, Any]] = {
     },
     "normal": {
         "label": "Dengeli (Önerilen)",
-        "uninterrupted_climb_seconds": 150.0,
+        "uninterrupted_climb_seconds": 55.0,
         "base_rose_drop_min": 2.0,
         "base_rose_drop_max": 15.0,
         "like_turbo_per_like": 1.4,
@@ -47,7 +47,7 @@ CHAOS_PRESETS: dict[str, dict[str, Any]] = {
     },
     "kaos": {
         "label": "Kaos Fırtınası",
-        "uninterrupted_climb_seconds": 115.0,
+        "uninterrupted_climb_seconds": 42.0,
         "base_rose_drop_min": 3.5,
         "base_rose_drop_max": 22.0,
         "like_turbo_per_like": 2.2,
@@ -56,7 +56,7 @@ CHAOS_PRESETS: dict[str, dict[str, Any]] = {
     },
     "turnuva": {
         "label": "Turnuva Modu",
-        "uninterrupted_climb_seconds": 175.0,
+        "uninterrupted_climb_seconds": 60.0,
         "base_rose_drop_min": 2.5,
         "base_rose_drop_max": 17.0,
         "like_turbo_per_like": 1.2,
@@ -65,7 +65,7 @@ CHAOS_PRESETS: dict[str, dict[str, Any]] = {
     },
     "son10dk": {
         "label": "Son 10 Dakika Hype",
-        "uninterrupted_climb_seconds": 95.0,
+        "uninterrupted_climb_seconds": 35.0,
         "base_rose_drop_min": 4.0,
         "base_rose_drop_max": 26.0,
         "like_turbo_per_like": 2.8,
