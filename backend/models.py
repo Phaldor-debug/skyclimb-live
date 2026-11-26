@@ -5,7 +5,7 @@ from typing import Optional
 import time
 import uuid
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class EventType(str, Enum):
@@ -51,7 +51,7 @@ class NormalizedEvent(BaseModel):
 
 
 class GiftRule(BaseModel):
-    """Maps a TikTok gift name (case-insensitive) to a game effect."""
+    """Maps a TikTok gift name/id to a game effect."""
 
     gift_name: str
     display_label: str
@@ -59,6 +59,8 @@ class GiftRule(BaseModel):
     coins: int = Field(default=1, ge=1)
     effect: GiftEffectType
     power: float = Field(default=1.0, ge=0.2, le=10.0)
+    enabled: bool = True
+    gift_id: Optional[int] = None
 
 
 def default_gift_rules() -> list[GiftRule]:
@@ -70,6 +72,7 @@ def default_gift_rules() -> list[GiftRule]:
             coins=1,
             effect=GiftEffectType.SABOTAGE_SMALL,
             power=1.0,
+            gift_id=5655,
         ),
         GiftRule(
             gift_name="GG",
@@ -80,12 +83,20 @@ def default_gift_rules() -> list[GiftRule]:
             power=1.0,
         ),
         GiftRule(
+            gift_name="Heart Me",
+            display_label="Kalp (Buz Topu)",
+            icon="❄️",
+            coins=1,
+            effect=GiftEffectType.SABOTAGE_SMALL,
+            power=1.1,
+        ),
+        GiftRule(
             gift_name="Finger Heart",
-            display_label="Parmak Kalp (Buz)",
-            icon="🫰",
+            display_label="Parmak Kalp (Buz Kristali)",
+            icon="🧊",
             coins=5,
             effect=GiftEffectType.SABOTAGE_BIG,
-            power=1.5,
+            power=1.4,
         ),
         GiftRule(
             gift_name="Doughnut",
@@ -94,6 +105,7 @@ def default_gift_rules() -> list[GiftRule]:
             coins=30,
             effect=GiftEffectType.RESCUE_JETPACK,
             power=1.2,
+            gift_id=5879,
         ),
         GiftRule(
             gift_name="Donut",
@@ -102,14 +114,6 @@ def default_gift_rules() -> list[GiftRule]:
             coins=30,
             effect=GiftEffectType.RESCUE_JETPACK,
             power=1.2,
-        ),
-        GiftRule(
-            gift_name="Heart Me",
-            display_label="Kalp (Roket + Kalkan)",
-            icon="💖",
-            coins=1,
-            effect=GiftEffectType.RESCUE_JETPACK,
-            power=1.0,
         ),
         GiftRule(
             gift_name="Perfume",
@@ -133,7 +137,8 @@ def default_gift_rules() -> list[GiftRule]:
             icon="🌌",
             coins=1000,
             effect=GiftEffectType.EARTHQUAKE_BOSS,
-            power=2.0,
+            power=2.2,
+            gift_id=7168,
         ),
         GiftRule(
             gift_name="Lion",
@@ -157,22 +162,42 @@ def default_gift_rules() -> list[GiftRule]:
 class GameConfig(BaseModel):
     tower_height_meters: int = Field(default=100, ge=50, le=500)
     checkpoint_interval: int = Field(default=25, ge=10, le=100)
-    uninterrupted_climb_seconds: float = Field(default=220.0, ge=30.0, le=600.0)
+    uninterrupted_climb_seconds: float = Field(default=150.0, ge=30.0, le=600.0)
     base_rose_drop_min: float = Field(default=2.0, ge=0.5, le=25.0)
     base_rose_drop_max: float = Field(default=15.0, ge=2.0, le=50.0)
     max_boulders_on_screen: int = Field(default=25, ge=5, le=60)
     max_comment_blocks: int = Field(default=6, ge=1, le=20)
-    comment_cooldown_sec: float = Field(default=10.0, ge=1.0, le=60.0)
-    sound_volume: float = Field(default=0.8, ge=0.0, le=1.0)
+    comment_cooldown_sec: float = Field(default=8.0, ge=1.0, le=60.0)
+    sound_volume: float = Field(default=0.85, ge=0.0, le=1.0)
+    sfx_volume: float = Field(default=0.85, ge=0.0, le=1.0)
+    music_volume: float = Field(default=0.35, ge=0.0, le=1.0)
+    ambient_music: bool = False
     muted: bool = False
     show_safe_zone: bool = False
+    fx_quality: str = "high"
+    photosensitive_safe: bool = True
+    like_turbo_per_like: float = Field(default=1.4, ge=0.2, le=10.0)
+    combo_window_sec: float = Field(default=2.5, ge=0.5, le=10.0)
+    boss_pierces_shield: bool = True
+    cta_text: str = Field(
+        default="🌹 DÜŞÜR  •  🍩 ROKET  •  💎 ASANSÖR  •  🌌 DEPREM",
+        max_length=120,
+    )
+    stream_title: str = Field(default="SABOTAJ KULESİ", max_length=80)
+    blocked_words: list[str] = Field(default_factory=list, max_length=100)
+    chaos_preset: str = "normal"
+    theme_override: str = "auto"
     language: str = "tr"
-    gift_rules: list[GiftRule] = Field(default_factory=default_gift_rules)
+    gift_rules: list[GiftRule] = Field(default_factory=default_gift_rules, max_length=80)
 
     @model_validator(mode="after")
     def validate_drop_range(self) -> "GameConfig":
         if self.base_rose_drop_min > self.base_rose_drop_max:
             raise ValueError("base_rose_drop_min cannot exceed base_rose_drop_max")
+        if self.fx_quality not in ("high", "low"):
+            self.fx_quality = "high"
+        if self.theme_override not in ("auto", "foundry", "skyline", "storm", "orbital"):
+            self.theme_override = "auto"
         return self
 
 
@@ -181,6 +206,14 @@ class AdapterConfig(BaseModel):
     tiktok_username: str = ""
     euler_api_key: str = ""
     tikfinity_url: str = "ws://localhost:21213"
+
+    @field_validator("tikfinity_url")
+    @classmethod
+    def validate_tikfinity_ws_url(cls, val: str) -> str:
+        clean = (val or "").strip()
+        if not (clean.startswith("ws://") or clean.startswith("wss://")):
+            raise ValueError("tikfinity_url must start with ws:// or wss://")
+        return clean
 
 
 class AdapterStatus(BaseModel):
@@ -202,6 +235,26 @@ class LeaderboardEntry(BaseModel):
     action_count: int = 0
 
 
+class LastFallInfo(BaseModel):
+    meters: float = Field(ge=0.0, le=1000.0)
+    by_nickname: str = ""
+    lost_meters: float = Field(default=0.0, ge=0.0)
+
+
+class OverlayTelemetry(BaseModel):
+    fps: float = 0.0
+    frame_ms: float = 0.0
+    p95_ms: float = 0.0
+    active_boulders: int = 0
+    active_particles: int = 0
+    audio_state: str = "unknown"
+    climber_state: str = "WALK"
+    meters: float = 0.0
+    fever_charge: float = 0.0
+    combo: int = 0
+    updated_at: float = Field(default_factory=time.time)
+
+
 class SessionSnapshot(BaseModel):
     tower_level: int = 1
     current_meters: float = 0.0
@@ -212,6 +265,14 @@ class SessionSnapshot(BaseModel):
     total_gifts: int = 0
     total_coins: int = 0
     total_likes: int = 0
+    reset_epoch: int = 0
+    world_seed: int = 20261126
+    paused: bool = False
+    pinned_rival: str = ""
+    last_fall: Optional[LastFallInfo] = None
+    primary_overlay_connected: bool = False
+    overlay_count: int = 0
+    telemetry: Optional[OverlayTelemetry] = None
     saboteurs: list[LeaderboardEntry] = Field(default_factory=list)
     saviors: list[LeaderboardEntry] = Field(default_factory=list)
     recent_events: list[NormalizedEvent] = Field(default_factory=list)
@@ -233,3 +294,23 @@ class ProgressSyncPayload(BaseModel):
     checkpoint: float = Field(ge=0.0, le=1000.0)
     tower_level: int = Field(ge=1)
     win_triggered: bool = False
+    reset_epoch: int = 0
+    last_fall: Optional[LastFallInfo] = None
+
+
+class GameActionRequest(BaseModel):
+    action: str
+    value: Optional[float] = None
+    text: Optional[str] = None
+
+
+class PreflightCheck(BaseModel):
+    key: str
+    label: str
+    ok: bool
+    detail: str
+
+
+class PreflightReport(BaseModel):
+    ready: bool
+    checks: list[PreflightCheck]

@@ -1,8 +1,7 @@
 /**
  * Bounded LRU ImageBitmap cache for TikTok viewer avatars.
- * Rasterizes SVG fallbacks via HTMLImageElement -> OffscreenCanvas/Canvas -> ImageBitmap
- * so Chromium/OBS CEF renders crisp avatars without SVG createImageBitmap errors,
- * and closes evicted ImageBitmaps to prevent GPU memory leaks on 4+ hour streams.
+ * Pre-clips avatars into a 128x128 circle offscreen bitmap at load time so
+ * rendering never executes save/arc/clip/restore every frame.
  */
 class AvatarCache {
   constructor(maxEntries = 200) {
@@ -13,7 +12,8 @@ class AvatarCache {
   }
 
   get(url, fallbackSeed = "user") {
-    const targetUrl = url || `/api/avatar/fallback/${encodeURIComponent(fallbackSeed)}.svg`;
+    const safeSeed = String(fallbackSeed || "user").trim().replace(/\//g, "_") || "user";
+    const targetUrl = url || `/api/avatar/fallback/${encodeURIComponent(safeSeed)}.svg`;
     const hit = this.cache.get(targetUrl);
     if (hit) {
       this.cache.delete(targetUrl);
@@ -25,19 +25,12 @@ class AvatarCache {
       return null;
     }
     if (!this.inFlight.has(targetUrl)) {
-      this._load(targetUrl, fallbackSeed);
+      this._load(targetUrl, safeSeed);
     }
     return null;
   }
 
-  async _rasterizeToBitmap(blob) {
-    if (!blob.type.includes("svg")) {
-      try {
-        return await createImageBitmap(blob);
-      } catch (_err) {
-        // Fallback to Image element decode below
-      }
-    }
+  async _rasterizeCircleBitmap(blob) {
     const objUrl = URL.createObjectURL(blob);
     try {
       const img = new Image();
@@ -52,6 +45,9 @@ class AvatarCache {
       off.width = size;
       off.height = size;
       const octx = off.getContext("2d");
+      octx.beginPath();
+      octx.arc(size / 2, size / 2, size / 2 - 2, 0, Math.PI * 2);
+      octx.clip();
       octx.drawImage(img, 0, 0, size, size);
       return await createImageBitmap(off);
     } finally {
@@ -69,24 +65,34 @@ class AvatarCache {
             resp = await fetch(fbUrl);
           }
         }
-        if (!resp.ok) return null;
+        if (!resp.ok) {
+          this.failedAt.set(targetUrl, performance.now());
+          return null;
+        }
         const blob = await resp.blob();
-        const bitmap = await this._rasterizeToBitmap(blob);
+        const bitmap = await this._rasterizeCircleBitmap(blob);
         if (bitmap) {
           this.failedAt.delete(targetUrl);
           this._put(targetUrl, bitmap);
         } else {
-          this.failedAt.set(targetUrl, performance.now());
+          this._markFailed(targetUrl);
         }
         return bitmap;
       } catch (_err) {
-        this.failedAt.set(targetUrl, performance.now());
+        this._markFailed(targetUrl);
         return null;
       } finally {
         this.inFlight.delete(targetUrl);
       }
     })();
     this.inFlight.set(targetUrl, promise);
+  }
+
+  _markFailed(key) {
+    this.failedAt.set(key, performance.now());
+    while (this.failedAt.size > this.maxEntries) {
+      this.failedAt.delete(this.failedAt.keys().next().value);
+    }
   }
 
   _put(key, bitmap) {

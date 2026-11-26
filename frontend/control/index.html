@@ -3,43 +3,65 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SkyClimb — Yayıncı Kontrol Paneli</title>
+  <title>SkyClimb V2 — Yayıncı Stüdyosu</title>
   <link rel="stylesheet" href="/control-assets/style.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="logo">🏔️ SkyClimb</span>
-      <span class="subtitle">Sabotaj Kulesi — Yayıncı Kontrol Merkezi</span>
+      <span class="logo">🏔️ SkyClimb V2</span>
+      <span class="subtitle">Sabotaj Kulesi — Yayın Stüdyosu</span>
     </div>
+
+    <div class="telemetry-strip">
+      <span class="tel-pill" id="tel-fps">FPS: —</span>
+      <span class="tel-pill" id="tel-ms">p95: —</span>
+      <span class="tel-pill" id="tel-objects">Kaya/Parç: 0/0</span>
+      <span class="tel-pill" id="tel-rtt">RTT: —</span>
+      <span class="tel-pill" id="tel-lease">OBS: Bekleniyor</span>
+      <span class="tel-pill" id="tel-audio">Ses: —</span>
+    </div>
+
     <div class="top-actions">
-      <span id="adapter-badge" class="badge badge-ready">Mock Simülatör</span>
-      <button id="btn-copy-obs" class="btn btn-outline" title="OBS Browser Source adresini kopyala">
-        📋 OBS URL Kopyala
-      </button>
-      <a href="/" target="_blank" class="btn btn-primary">📺 Tam Ekran Aç</a>
+      <span id="adapter-badge" class="badge">MOCK • Hazır</span>
+      <button id="btn-copy-obs" class="btn btn-outline">📋 OBS URL</button>
+      <a href="/" target="_blank" class="btn btn-primary">📺 Tam Ekran</a>
     </div>
   </header>
 
   <main class="grid">
-    <!-- SOL KOLON: 9:16 Canlı Önizleme & Hızlı Ayarlar -->
+    <!-- SOL KOLON: 9:16 Önizleme + Stüdyo Test Çubuğu -->
     <section class="panel preview-panel">
       <div class="panel-head">
         <h2>9:16 Canlı Önizleme</h2>
-        <span class="hint">OBS Boyut: 1080×1920</span>
+        <span class="hint">1080×1920</span>
       </div>
       <div class="phone-frame">
         <iframe id="preview-frame" src="/?muted=1&preview=1" title="SkyClimb Önizleme"></iframe>
       </div>
+
       <div class="quick-toggles">
-        <button id="btn-demo-toggle" class="btn btn-accent">▶️ Demo Modu: KAPALI</button>
-        <button id="btn-safezone-toggle" class="btn btn-outline">📐 TikTok Safe-Zone</button>
-        <button id="btn-reset-round" class="btn btn-outline">🔄 Turu Sıfırla</button>
-        <button id="btn-reset-session" class="btn btn-danger">🗑️ Oturumu Sıfırla</button>
+        <button id="btn-demo-toggle" class="btn btn-accent">▶️ Demo: KAPALI</button>
+        <button id="btn-pause-toggle" class="btn btn-outline">⏸️ Duraklat</button>
+        <button id="btn-safezone-toggle" class="btn btn-outline">📐 Safe-Zone</button>
+        <button id="btn-panic-freeze" class="btn btn-danger">🛑 Panik Dondur</button>
+      </div>
+
+      <div class="studio-jumps">
+        <div class="subhead">⚡ Stüdyo Test Zıplamaları</div>
+        <div class="jump-grid">
+          <button class="btn btn-outline btn-sm" data-action="jump_to" data-value="85">🎯 85m Tehlike</button>
+          <button class="btn btn-outline btn-sm" data-action="test_victory">🏆 99m Zafer</button>
+          <button class="btn btn-outline btn-sm" data-action="test_checkpoint">🔒 Checkpoint</button>
+          <button class="btn btn-outline btn-sm" data-action="test_fever">🔥 Hyper Fever</button>
+          <button class="btn btn-outline btn-sm" data-action="test_boss">🌌 Deprem Boss</button>
+          <button id="btn-reset-round" class="btn btn-outline btn-sm">🔄 Tur Sıfırla</button>
+        </div>
+        <button id="btn-reset-session" class="btn btn-danger btn-sm full-w">🗑️ Oturumu Tamamen Sıfırla</button>
       </div>
     </section>
 
-    <!-- ORTA KOLON: Bağlantı Kaynağı & Simülatör (1-7 Kısayolları) -->
+    <!-- ORTA KOLON: Bağlantı, Simülatör (1-7 + Kombo) & Bağımsız Ses Pad'i -->
     <section class="middle-col">
       <div class="panel">
         <div class="panel-head">
@@ -48,39 +70,29 @@
         </div>
 
         <div class="tabs" role="tablist">
-          <button class="tab active" data-mode="mock">🧪 Mock Simülatör</button>
+          <button class="tab active" data-mode="mock">🧪 Mock</button>
           <button class="tab" data-mode="tikfinity">⚡ TikFinity</button>
           <button class="tab" data-mode="tiktok">📡 TikTokLive</button>
         </div>
 
         <div id="mode-mock" class="mode-box">
-          <p class="desc">
-            Canlı yayına çıkmadan önce tüm hediye, yorum, beğeni ve stres testlerini güvenle deneyin.
-          </p>
+          <p class="desc">Yayına çıkmadan önce tüm hediye, kombo, beğeni ve stres testlerini güvenle deneyin.</p>
         </div>
-
         <div id="mode-tikfinity" class="mode-box hidden">
           <label class="field">
             <span>TikFinity Yerel WebSocket Adresi</span>
             <input id="inp-tikfinity-url" type="text" value="ws://localhost:21213" />
           </label>
-          <p class="desc">
-            Bilgisayarınızda TikFinity açıkken doğrudan yerel olayları dinler (API anahtarı gerekmez).
-          </p>
         </div>
-
         <div id="mode-tiktok" class="mode-box hidden">
           <label class="field">
             <span>TikTok Kullanıcı Adı (@ olmadan)</span>
             <input id="inp-tiktok-user" type="text" placeholder="ornek_yayinci" />
           </label>
           <label class="field">
-            <span>EulerStream API Anahtarı (Opsiyonel — ücretsiz hesap önerilir)</span>
+            <span>EulerStream API Anahtarı (Opsiyonel)</span>
             <input id="inp-euler-key" type="password" placeholder="euler_..." />
           </label>
-          <p class="desc">
-            Anahtarsız bağlanırken sık yeniden başlatmada hız limiti (429) yaşanabilir; eulerstream.com üzerinden ücretsiz anahtar alabilirsiniz.
-          </p>
         </div>
 
         <div class="conn-footer">
@@ -91,53 +103,67 @@
 
       <div class="panel">
         <div class="panel-head">
-          <h2>Hızlı Test & Simülatör</h2>
-          <span class="hint">Klavye kısayolları: 1–7</span>
+          <h2>Hızlı Test & Kombo Simülatörü</h2>
+          <span class="hint">Kısayol: 1–7</span>
         </div>
 
         <div class="sim-user-row">
-          <input id="sim-username" type="text" value="ayse_kralice" placeholder="Test kullanıcı adı" />
-          <input id="sim-comment" type="text" value="Tam 95m'de düşüreceğim!" placeholder="Test yorumu" />
+          <input id="sim-username" type="text" value="ayse_kralice" placeholder="Kullanıcı adı" />
+          <input id="sim-comment" type="text" value="90m'de düşüreceğim 😂" placeholder="Test yorumu" />
+          <select id="sim-combo" title="Hediye kombo adedi">
+            <option value="1">x1</option>
+            <option value="5">x5</option>
+            <option value="10">x10</option>
+            <option value="25">x25</option>
+          </select>
         </div>
 
         <div class="sim-grid">
-          <button class="sim-btn sim-sabotage" data-sim="rose">
-            <span class="kbd">1</span> 🌹 Gül (Sabotaj)
-          </button>
-          <button class="sim-btn sim-rescue" data-sim="donut">
-            <span class="kbd">2</span> 🍩 Donut (Roket + Kalkan)
-          </button>
-          <button class="sim-btn sim-rescue" data-sim="elevator">
-            <span class="kbd">3</span> 💎 Parfüm (Asansör +22m)
-          </button>
-          <button class="sim-btn sim-boss" data-sim="galaxy">
-            <span class="kbd">4</span> 🌌 Galaksi (Deprem Boss)
-          </button>
-          <button class="sim-btn sim-free" data-sim="like">
-            <span class="kbd">5</span> ❤️ Beğeni Yağmuru (+15)
-          </button>
-          <button class="sim-btn sim-free" data-sim="comment">
-            <span class="kbd">6</span> 💬 Yorum Bloğu
-          </button>
+          <button class="sim-btn sim-sabotage" data-sim="rose"><span class="kbd">1</span> 🌹 Gül (Sabotaj)</button>
+          <button class="sim-btn sim-rescue" data-sim="donut"><span class="kbd">2</span> 🍩 Donut (Roket)</button>
+          <button class="sim-btn sim-rescue" data-sim="elevator"><span class="kbd">3</span> 💎 Parfüm (Asansör)</button>
+          <button class="sim-btn sim-boss" data-sim="galaxy"><span class="kbd">4</span> 🌌 Galaksi (Boss)</button>
+          <button class="sim-btn sim-free" data-sim="like"><span class="kbd">5</span> ❤️ Beğeni (+15)</button>
+          <button class="sim-btn sim-free" data-sim="comment"><span class="kbd">6</span> 💬 Yorum Bloğu</button>
         </div>
 
-        <button id="btn-stress" class="btn btn-stress">
-          <span class="kbd">7</span> 🔥 STRES TESTİ (100 Gül Fırtınası!)
-        </button>
+        <div class="dual-actions">
+          <button class="btn btn-outline" data-sim="follow">⭐ Takip Et Testi</button>
+          <button id="btn-stress" class="btn btn-stress"><span class="kbd">7</span> 🔥 STRES TESTİ (100 Gül)</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>🔊 Bağımsız Ses Test Pad'i</h2>
+          <button id="btn-obs-sound" class="btn btn-outline btn-sm">📺 OBS'de Ses Çal</button>
+        </div>
+        <div class="sound-grid">
+          <button class="btn btn-outline btn-sm" data-sfx="step">👟 Adım</button>
+          <button class="btn btn-outline btn-sm" data-sfx="hit">💥 Darbe</button>
+          <button class="btn btn-outline btn-sm" data-sfx="deflect">🛡️ Kalkan</button>
+          <button class="btn btn-outline btn-sm" data-sfx="jetpack">🚀 Roket</button>
+          <button class="btn btn-outline btn-sm" data-sfx="checkpoint">🔒 Checkpoint</button>
+          <button class="btn btn-outline btn-sm" data-sfx="victory">🏆 Zafer</button>
+        </div>
       </div>
     </section>
 
-    <!-- SAĞ KOLON: İstatistikler, Olay Akışı & Canlı Oyun Ayarları -->
-    <section class="right-col">
-      <div class="panel">
-        <div class="panel-head">
-          <h2>Oturum İstatistikleri</h2>
-          <span id="stat-level" class="pill">Kule #1</span>
-        </div>
+    <!-- SAĞ KOLON: 4 Sekmeli Stüdyo Yönetimi -->
+    <section class="panel right-tabs-panel">
+      <div class="tabs tabs-4" role="tablist">
+        <button class="rtab active" data-rtab="stats">📊 İstatistik</button>
+        <button class="rtab" data-rtab="gifts">🎁 Hediyeler</button>
+        <button class="rtab" data-rtab="config">⚙️ Oyun & Preset</button>
+        <button class="rtab" data-rtab="preflight">✅ Ön Uçuş</button>
+      </div>
+
+      <!-- Sekme 1: İstatistikler, Rakip Pinleme & Akış -->
+      <div id="rtab-stats" class="rtab-body">
         <div class="stats-grid">
           <div class="stat-card">
-            <div class="stat-label">Mevcut Yükseklik</div>
-            <div id="stat-meters" class="stat-val">0.0 m</div>
+            <div class="stat-label">Yükseklik / Kule</div>
+            <div id="stat-meters" class="stat-val">0.0 m • #1</div>
           </div>
           <div class="stat-card">
             <div class="stat-label">Toplam Jeton</div>
@@ -153,6 +179,11 @@
           </div>
         </div>
 
+        <div class="rival-bar">
+          <span id="pinned-rival-label">👑 Baş Düşman: Yok</span>
+          <button id="btn-clear-rival" class="btn btn-outline btn-sm hidden">Kaldır</button>
+        </div>
+
         <div class="leaders-split">
           <div>
             <h3>😈 Top Sabotajcılar</h3>
@@ -163,46 +194,135 @@
             <ul id="list-saviors" class="mini-list"></ul>
           </div>
         </div>
+
+        <div class="subhead">Canlı Olay Akışı (Son 30)</div>
+        <ul id="event-feed" class="event-feed"></ul>
       </div>
 
-      <div class="panel">
+      <!-- Sekme 2: Hediye Kuralları Editörü -->
+      <div id="rtab-gifts" class="rtab-body hidden">
         <div class="panel-head">
-          <h2>Canlı Oyun & Ses Ayarları</h2>
-          <button id="btn-save-config" class="btn btn-primary btn-sm">💾 Kaydet & Uygula</button>
+          <span class="hint">Hediyeleri canlı düzenleyin; değişiklikler anında oyuna yansır.</span>
+          <div class="dual-actions">
+            <button id="btn-add-gift" class="btn btn-outline btn-sm">➕ Kural Ekle</button>
+            <button id="btn-save-gifts" class="btn btn-primary btn-sm">💾 Kuralları Kaydet</button>
+          </div>
         </div>
+        <div class="table-wrap">
+          <table class="gift-table">
+            <thead>
+              <tr>
+                <th>Aktif</th>
+                <th>Hediye Adı</th>
+                <th>Jeton</th>
+                <th>Efekt</th>
+                <th>Güç</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="gift-rules-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Sekme 3: Kaos Presetleri, CTA, Moderasyon & Ses -->
+      <div id="rtab-config" class="rtab-body hidden">
+        <div class="panel-head">
+          <span class="hint" id="dirty-indicator">Tüm ayarlar güncel</span>
+          <button id="btn-save-config" class="btn btn-primary btn-sm">💾 Ayarları Kaydet</button>
+        </div>
+
+        <div class="subhead">⚡ Tek Tık Kaos Presetleri</div>
+        <div class="preset-row">
+          <button class="btn btn-outline btn-sm preset-btn" data-preset="sakin">🌿 Sakin</button>
+          <button class="btn btn-outline btn-sm preset-btn" data-preset="normal">⚖️ Normal</button>
+          <button class="btn btn-outline btn-sm preset-btn" data-preset="kaos">🌪️ Kaos</button>
+          <button class="btn btn-outline btn-sm preset-btn" data-preset="turnuva">🏆 Turnuva</button>
+          <button class="btn btn-outline btn-sm preset-btn" data-preset="son10dk">🔥 Son 10 Dk</button>
+        </div>
+
         <div class="config-grid">
           <label class="field">
-            <span>Etkileşimsiz Tırmanış Süresi (sn)</span>
-            <input id="cfg-climb-sec" type="number" min="30" max="600" step="10" value="220" />
+            <span>Üst CTA Çağrı Metni (Ekranda Görünür)</span>
+            <input id="cfg-cta" type="text" maxlength="90" />
           </label>
+
+          <div class="two-col">
+            <label class="field">
+              <span>Biyom Teması</span>
+              <select id="cfg-theme">
+                <option value="auto">Otomatik (İrtifaya Göre 4 Biyom)</option>
+                <option value="foundry">Demir Döküm (0–25m)</option>
+                <option value="skyline">Neon Şehir (25–50m)</option>
+                <option value="storm">Fırtına Bulutu (50–75m)</option>
+                <option value="orbital">Yörünge Zirvesi (75–100m)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Görsel Efekt Kalitesi</span>
+              <select id="cfg-fx">
+                <option value="high">Yüksek (Aurora + Tam Efekt)</option>
+                <option value="low">Düşük (Maksimum Performans)</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="two-col">
+            <label class="field">
+              <span>Etkileşimsiz Tırmanış (sn)</span>
+              <input id="cfg-climb-sec" type="number" min="30" max="600" step="5" />
+            </label>
+            <label class="field">
+              <span>Gül Düşürme Min / Maks (m)</span>
+              <div class="dual-input">
+                <input id="cfg-drop-min" type="number" min="0.5" max="25" step="0.5" />
+                <input id="cfg-drop-max" type="number" min="2" max="50" step="0.5" />
+              </div>
+            </label>
+          </div>
+
+          <div class="two-col">
+            <label class="field">
+              <span>SFX Ses (<span id="cfg-sfx-lbl">85%</span>)</span>
+              <input id="cfg-sfx-vol" type="range" min="0" max="1" step="0.05" />
+            </label>
+            <label class="field">
+              <span>Ambient Müzik (<span id="cfg-mus-lbl">35%</span>)</span>
+              <input id="cfg-mus-vol" type="range" min="0" max="1" step="0.05" />
+            </label>
+          </div>
+
+          <div class="checks-row">
+            <label class="chk"><input id="cfg-ambient" type="checkbox" /> Prosedürel Müzik</label>
+            <label class="chk"><input id="cfg-muted" type="checkbox" /> Sessiz</label>
+            <label class="chk"><input id="cfg-boss-pierce" type="checkbox" /> Boss Kalkanı Kırar</label>
+            <label class="chk"><input id="cfg-photo-safe" type="checkbox" /> Flaş Limiti (Güvenli)</label>
+          </div>
+
           <label class="field">
-            <span>Gül Düşürme: Min / Maks (m)</span>
-            <div class="dual-input">
-              <input id="cfg-drop-min" type="number" min="0.5" max="25" step="0.5" value="2" />
-              <input id="cfg-drop-max" type="number" min="2" max="50" step="0.5" value="15" />
-            </div>
-          </label>
-          <label class="field">
-            <span>Ses Düzeyi (<span id="cfg-vol-label">80%</span>)</span>
-            <div class="dual-input">
-              <input id="cfg-volume" type="range" min="0" max="1" step="0.05" value="0.8" />
-              <label class="chk"><input id="cfg-muted" type="checkbox" /> Sessiz</label>
-            </div>
+            <span>Yasaklı Kelimeler (virgülle ayırın — yorum/isim maskeler)</span>
+            <input id="cfg-blocked" type="text" placeholder="kelime1, kelime2" />
           </label>
         </div>
       </div>
 
-      <div class="panel feed-panel">
+      <!-- Sekme 4: Ön Uçuş (Pre-Flight) Kontrol Listesi -->
+      <div id="rtab-preflight" class="rtab-body hidden">
         <div class="panel-head">
-          <h2>Canlı Olay Akışı</h2>
-          <span class="hint">Son 30 olay</span>
+          <span class="hint">Canlı yayına geçmeden önce tüm maddelerin yeşil olduğundan emin olun.</span>
+          <button id="btn-refresh-preflight" class="btn btn-outline btn-sm">🔄 Kontrol Et</button>
         </div>
-        <ul id="event-feed" class="event-feed"></ul>
+        <ul id="preflight-list" class="preflight-list"></ul>
+        <div class="obs-tip">
+          <strong>OBS Studio Kritik Kontrol:</strong> Browser Source ayarlarında
+          <em>"Görünür olmadığında kaynağı kapat"</em> ve <em>"Sahne etkinleştiğinde tarayıcıyı yenile"</em> kutucuklarını <strong>KAPALI</strong> bırakın.
+        </div>
       </div>
     </section>
   </main>
 
   <div id="toast" class="toast hidden"></div>
+  <script src="/overlay/audio.js"></script>
   <script src="/control-assets/app.js"></script>
 </body>
 </html>

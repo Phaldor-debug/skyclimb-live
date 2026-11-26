@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SkyClimb — Sabotaj Kulesi (OBS 9:16 Overlay)</title>
+  <title>SkyClimb V2 — Sabotaj Kulesi (OBS 9:16)</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: #070913;
+      background: #060914;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -22,7 +22,7 @@
       height: min(100vh, calc(100vw * 16 / 9));
       aspect-ratio: 9 / 16;
       overflow: hidden;
-      background: #070913;
+      background: #060914;
     }
     #game-canvas {
       display: block;
@@ -53,8 +53,14 @@
     <div id="ws-pill">Bağlantı bekleniyor...</div>
   </div>
 
+  <script src="/overlay/rng.js"></script>
   <script src="/overlay/avatars.js"></script>
   <script src="/overlay/audio.js"></script>
+  <script src="/overlay/world.js"></script>
+  <script src="/overlay/biomes.js"></script>
+  <script src="/overlay/climber.js"></script>
+  <script src="/overlay/fx.js"></script>
+  <script src="/overlay/hud.js"></script>
   <script src="/overlay/engine.js"></script>
   <script src="/overlay/app.js"></script>
 </body>

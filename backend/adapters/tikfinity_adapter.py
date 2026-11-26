@@ -20,6 +20,22 @@ def _safe_int(val: Any, default: int = 0) -> int:
         return default
 
 
+def _safe_bool(val: Any, default: bool = True) -> bool:
+    if val is None:
+        return default
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return val != 0
+    if isinstance(val, str):
+        lowered = val.strip().lower()
+        if lowered in ("false", "0", "no", "off", ""):
+            return False
+        if lowered in ("true", "1", "yes", "on"):
+            return True
+    return default
+
+
 def parse_tikfinity_payload(raw: dict[str, Any], tracker: StreakTracker) -> Optional[NormalizedEvent]:
     """Parses a TikFinity WebSocket JSON message into a NormalizedEvent."""
     ev_type = str(raw.get("event") or "").strip().lower()
@@ -40,8 +56,8 @@ def parse_tikfinity_payload(raw: dict[str, Any], tracker: StreakTracker) -> Opti
         diamond_count = _safe_int(data.get("diamondCount"), 1)
         repeat_count = _safe_int(data.get("repeatCount"), 1)
         gift_type = _safe_int(data.get("giftType"), 0)
-        streakable = gift_type == 1 or bool(data.get("streakable", False))
-        repeat_end = bool(data.get("repeatEnd", True))
+        streakable = gift_type == 1 or _safe_bool(data.get("streakable"), False)
+        repeat_end = _safe_bool(data.get("repeatEnd"), True)
         group_id = str(data.get("groupId") or "") or None
 
         delta = tracker.compute_delta(

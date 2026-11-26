@@ -1,86 +1,53 @@
-# 🏔️ SkyClimb (Sabotaj Kulesi) — TikTok LIVE Etkileşimli Oyun
+# 🏔️ SkyClimb V2 (Sabotaj Kulesi) — TikTok LIVE Etkileşimli Oyun
 
-TikTok canlı yayınlarında izleyicilerin **beğeni, yorum ve hediyelerle** gerçek zamanlı olarak kuleye tırmanan karakteri desteklediği veya sabotaj yaptığı, sıfırdan Python + HTML5 Canvas ile geliştirilmiş etkileşimli yayın oyunu.
+TikTok canlı yayınlarında izleyicilerin **beğeni, yorum ve hediyelerle** gerçek zamanlı olarak kuleye tırmanan karakteri desteklediği veya sabotaj yaptığı, sıfırdan Python + modüler HTML5 Canvas ile geliştirilmiş 60–120 FPS etkileşimli yayın oyunu ve yayıncı stüdyosu.
+
+---
+
+## ✨ V2 ile Gelen Başlıca Özellikler
+
+- **Gerçek Basamaktan Basamağa Fizik & Prosedürel Karakter:** Tırmanıcı `NORMAL`, `MOVING` (hareketli), `SPRING` (zıplatan yay) ve `CRUMBLE` (kırılan) platformlar arasında gerçek parabolik sıçramalar yapar; 2-eklemli kol/bacak animasyonu, rüzgâra duyarlı neon atkı ve 6 farklı yüz ifadesi içerir.
+- **4 İrtifa Biyomu:** `0–25m Demir Döküm` → `25–50m Neon Şehir` → `50–75m Fırtına Bulutu (yağmur & şimşek)` → `75–100m Yörünge Zirvesi (aurora & uzay)`.
+- **Telegraph Uyarıları & Darbe Hissi:** Gelen kayalar düşmeden önce 0.45 sn uyarı şeridi ve hedef oku gösterir; isabet anında hit-stop, duvar/basamak sekmeli düşüş, sarsıntı, şok dalgası ve **İrtifa Cetveli (`💀 Son Düşüş` işaretçisi)** çalışır.
+- **Beğeni Turbo Fever & Tug-of-War:** Ekrana akan beğeniler karaktere çekilip **Beğeni Turbo Barını** doldurur (`TURBO 1.5x` ve `HYPER FEVER 2.5x`). Ortada son 45 saniyenin Sabotaj/Kurtarma güç savaşı görünür.
+- **Yayıncı Stüdyosu (`/control`):** Canlı FPS/p95 telemetri çubuğu, Stüdyo Test Zıplamaları (`85m Tehlike`, `99m Zafer`, `Hyper Fever`), Kombo Simülatörü (`x1/x5/x10/x25`), **Bağımsız Ses Test Pad'i**, canlı **Hediye Kuralları Editörü**, **5 Kaos Preseti**, yasaklı kelime maskeleme ve **Ön Uçuş (Pre-Flight)** kontrol listesi.
 
 ---
 
 ## 📁 Proje Klasör Yapısı
 
-- `start.bat` → Tek tıkla sunucuyu başlatır ve Kontrol Panelini tarayıcıda açar.
+- `start.bat` → Tek tıkla sunucuyu başlatır ve Yayıncı Stüdyosunu açar.
 - `backend/` → Python arka plan sunucusu (`FastAPI` + `WebSocket`).
-  - `main.py` → HTTP sunucusu, OBS/Kontrol WebSocket kanalları ve statik dosyalar.
-  - `models.py` → Olay, hediye kuralı, ayar ve istatistik veri modelleri.
-  - `streak_tracker.py` → Ardışık hediyelerde (örn. 10x Gül kombosu) çift sayımı önleyen delta hesaplayıcı.
-  - `avatar_proxy.py` → TikTok profil fotoğraflarını CORS hatası olmadan ve güvenli şekilde önbelleğe alan proxy.
-  - `config_store.py` → Oyun ayarlarını `config.json` dosyasına güvenli (atomik) şekilde kaydeder.
-  - `state_manager.py` → Yükseklik, rekor ve Sabotajcı/Kurtarıcı liderlik tablolarını tutar.
-  - `adapters/` → 3 farklı veri kaynağı adaptörü (`Mock Simülatör`, `TikFinity`, `TikTokLive`).
-- `frontend/overlay/` → **9:16 (1080×1920)** 60 FPS oyun ekranı (OBS Tarayıcı Kaynağı).
-- `frontend/control/` → Yayıncı kontrol paneli, canlı önizleme, test butonları (`1–7`) ve ayar editörü.
+  - `main.py` → HTTP/WS sunucusu, Primary OBS lease yönetimi, Ön Uçuş ve Preset API'leri.
+  - `models.py` → Hediye kuralları, ayar ve telemetri modelleri.
+  - `streak_tracker.py` → Kombo hediyelerde (örn. 10x Gül) çift sayımı önleyen delta hesaplayıcı.
+  - `avatar_proxy.py` → TikTok profil fotoğraflarını SSRF korumalı ve CORS uyumlu önbelleğe alan proxy.
+  - `config_store.py` → Ayarları `config.json` dosyasına güvenli (atomik) kaydeder.
+  - `state_manager.py` → İrtifa, rekor, son düşüş, yasaklı kelime maskeleme ve liderlik tablolarını tutar.
+  - `adapters/` → `Mock Simülatör`, `TikFinity` ve `TikTokLive` adaptörleri.
+- `frontend/overlay/` → **9:16 (1080×1920)** modüler oyun ekranı (`rng.js`, `avatars.js`, `audio.js`, `world.js`, `biomes.js`, `climber.js`, `fx.js`, `hud.js`, `engine.js`, `app.js`).
+- `frontend/control/` → Yayıncı Stüdyosu kontrol paneli.
 - `tests/` → Otomatik birim ve entegrasyon testleri (`pytest`).
 
 ---
 
-## 🚀 1. Nasıl Başlatılır?
+## 🚀 1. Başlatma & Test
 
-1. **Tek Tıkla Başlatma:** `start.bat` dosyasına çift tıklayın.
-2. Tarayıcınızda otomatik olarak **Yayıncı Kontrol Paneli** açılacaktır:
-   - Kontrol Paneli: `http://127.0.0.1:8000/control`
-   - OBS Oyun Ekranı: `http://127.0.0.1:8000/`
-
-*(Manuel başlatmak isterseniz proje klasöründe terminali açıp `.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000` çalıştırabilirsiniz.)*
+1. `start.bat` dosyasına çift tıklayın → `http://127.0.0.1:8000/control` otomatik açılır.
+2. **Stüdyo Testi:** Sağdaki **⚙️ Oyun & Preset** sekmesinden hazır Kaos Presetlerini seçebilir, soldaki **⚡ Stüdyo Test Zıplamaları** ile `85m Tehlike` veya `99m Zafer` anlarını anında test edebilirsiniz.
 
 ---
 
-## 🧪 2. Yayın Açmadan Simülatörle Test Etme
+## 🎥 2. OBS Studio & TikTok LIVE Studio Kurulumu
 
-Kontrol Panelinde varsayılan olarak **Mock Simülatör** açıktır:
-- **Demo Modu (▶️):** Açtığınızda yapay izleyiciler sürekli beğeni, yorum, Gül, Donut ve Galaksi gönderir.
-- **Klavye Kısayolları (`1–7`):**
-  - `1` → 🌹 Gül (Tırmanıcıyı aşağı düşüren kar topu)
-  - `2` → 🍩 Donut (Kalkan + Roket)
-  - `3` → 💎 Parfüm (Süper Asansör +22m)
-  - `4` → 🌌 Galaksi (Deprem Boss + Checkpoint kırıcı)
-  - `5` → ❤️ Beğeni Yağmuru
-  - `6` → 💬 Ekranda Yorum Bloğu
-  - `7` → 🔥 **STRES TESTİ** (Anında 100 Gül fırtınası gönderir)
+1. OBS Video Ayarları: Tuval **`1080×1920`**, **60 FPS**.
+2. **Tarayıcı (Browser Source)** ekleyin: `http://127.0.0.1:8000/` (`1080×1920`, `60 FPS`).
+3. ⚠️ **ÖNEMLİ:** *"Görünür olmadığında kaynağı kapat"* ve *"Sahne etkinleştiğinde tarayıcıyı yenile"* kutucuklarını **KAPALI** bırakın.
+4. Kontrol Panelinden **✅ Ön Uçuş** sekmesini açıp tüm maddelerin yeşil (`✅`) olduğunu doğrulayın, ardından OBS **Sanal Kamera (Virtual Camera)** ile **TikTok LIVE Studio**'ya aktarın.
 
 ---
 
-## 🎥 3. OBS Studio ve TikTok LIVE Studio Kurulumu
+## 📡 3. Gerçek TikTok Yayınına Bağlama
 
-### OBS Studio Ayarı (Önerilen)
-1. OBS'te **Sahne** oluşturun ve **Ayarlar → Video** kısmından Tuval Çözünürlüğünü **`1080×1920`** (9:16 dikey) yapın, **60 FPS** seçin.
-2. Kaynaklar'dan **+ → Tarayıcı (Browser Source)** ekleyin:
-   - **URL:** `http://127.0.0.1:8000/`
-   - **Genişlik:** `1080` | **Yükseklik:** `1920`
-   - **FPS:** `60`
-   - ⚠️ **ÇOK ÖNEMLİ:** *"Görünür olmadığında kaynağı kapat"* ve *"Sahne etkinleştiğinde tarayıcıyı yenile"* kutucuklarını **KAPALI** bırakın (aksi halde sahne geçişlerinde oyun veya bellek sıfırlanır).
-3. Kontrol Panelinden **📐 TikTok Safe-Zone** butonuna basıp önemli yazıların TikTok'un alt sohbet ve sağ buton alanlarıyla çakışmadığını doğrulayın, ardından kapatın.
-
-### TikTok LIVE Studio'ya Aktarma
-TikTok çoğu hesapta doğrudan OBS Stream Key vermediği için en güvenli resmi yöntem:
-1. **OBS Studio** sağ altta **Sanal Kamerayı Başlat (Start Virtual Camera)** butonuna basın.
-2. **TikTok LIVE Studio** içinde dikey sahneye **Kamera Ekle → OBS Virtual Camera** seçin.
-3. Ses için sanal ses kablosu veya LIVE Studio ses yakalamayı kullanın.
-
----
-
-## 📡 4. Gerçek TikTok Yayınına Bağlama
-
-Kontrol Panelinin orta kısmındaki **Canlı Yayın Bağlantısı** sekmesinden iki yoldan birini seçin:
-
-- **Seçenek A — ⚡ TikFinity (En Kolay, API Anahtarsız):**
-  1. Bilgisayarınıza TikFinity uygulamasını açıp TikTok hesabınızı bağlayın.
-  2. SkyClimb Kontrol Panelinde **TikFinity** sekmesini seçip `ws://localhost:21213` adresine **Bağlantıyı Uygula** deyin.
-- **Seçenek B — 📡 TikTokLive (Doğrudan Python):**
-  1. TikTok'ta canlı yayını başlatın.
-  2. Kontrol Panelinde **TikTokLive** sekmesine kullanıcı adınızı (`@` olmadan) yazın.
-  3. *(Önerilen)* Sık bağlan-kop durumlarında `429` hız limitine takılmamak için `eulerstream.com` üzerinden ücretsiz bir API anahtarı alıp **EulerStream API Anahtarı** kutusuna yapıştırın.
-
----
-
-## 🛡️ 5. TikTok Yayın Güvenliği Hatırlatmaları
-
-- **Tamamen sessiz/başsız 7/24 bırakmayın:** TikTok yapay zekâsı uzun süre insan sesi/etkileşimi olmayan yayınları *"Pasif / Özgün Olmayan İçerik"* olarak işaretleyip Keşfet'i kapatabilir. Yayının ilk 5–10 dakikasında sohbet ederek açılış yapın ve arada mikrofonda kısa tepkiler verin.
-- **Kumar/Çekiliş kuralı:** Bu oyunda şans çarkı, rastgele kutu veya hediye karşılığı çekiliş yoktur; tüm mekanikler şeffaf ve beceri/fizik tabanlıdır.
+- **⚡ TikFinity (Önerilen — En Kolay):** TikFinity masaüstü uygulamasını açın, Kontrol Panelinden `TikFinity` (`ws://localhost:21213`) seçip **Bağlantıyı Uygula** deyin.
+- **📡 TikTokLive (Doğrudan Python):** `TikTokLive` sekmesine `@` olmadan kullanıcı adınızı ve *(opsiyonel, hız limiti olmaması için)* ücretsiz `eulerstream.com` API anahtarınızı girin.

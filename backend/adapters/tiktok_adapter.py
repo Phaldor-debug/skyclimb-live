@@ -231,6 +231,8 @@ class TikTokLiveAdapter(BaseAdapter):
                 while self._running and not connect_task.done():
                     await asyncio.sleep(5.0)
                     if self._connected and (time.monotonic() - last_activity) > self.WATCHDOG_SECONDS:
+                        self._connected = False
+                        self._state = "reconnecting"
                         self._detail = "3 dk sessizlik algılandı, bağlantı tazeleniyor..."
                         await self.on_status(self.status())
                         break
@@ -249,6 +251,8 @@ class TikTokLiveAdapter(BaseAdapter):
                 elif "429" in err_msg or "rate" in err_msg.lower():
                     self._state = "error"
                     self._detail = "EulerStream hız limiti (429). Ücretsiz EulerStream API anahtarı girin veya TikFinity kullanın."
+                    await self.on_status(self.status())
+                    break
                 else:
                     self._state = "reconnecting"
                     self._detail = f"Bağlantı hatası ({err_name}): {err_msg[:110]}"

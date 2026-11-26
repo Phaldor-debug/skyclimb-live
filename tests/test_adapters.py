@@ -111,6 +111,46 @@ def test_tikfinity_handles_non_numeric_fields_gracefully() -> None:
     assert ev.count == 1
 
 
+def test_tikfinity_string_false_repeat_end_is_false() -> None:
+    tracker = StreakTracker()
+    d1 = parse_tikfinity_payload(
+        {
+            "event": "gift",
+            "data": {
+                "userId": "u77",
+                "uniqueId": "veli",
+                "giftId": 5655,
+                "giftName": "Rose",
+                "diamondCount": 1,
+                "repeatCount": 2,
+                "giftType": 1,
+                "repeatEnd": "false",
+                "groupId": "grp77",
+            },
+        },
+        tracker,
+    )
+    d2 = parse_tikfinity_payload(
+        {
+            "event": "gift",
+            "data": {
+                "userId": "u77",
+                "uniqueId": "veli",
+                "giftId": 5655,
+                "giftName": "Rose",
+                "diamondCount": 1,
+                "repeatCount": 3,
+                "giftType": 1,
+                "repeatEnd": "true",
+                "groupId": "grp77",
+            },
+        },
+        tracker,
+    )
+    assert d1 is not None and d1.count == 2
+    assert d2 is not None and d2.count == 1
+
+
 def test_tiktok_adapter_stop_cancels_cleanly() -> None:
     async def _run() -> None:
         async def on_event(_ev) -> None:

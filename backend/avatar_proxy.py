@@ -44,12 +44,14 @@ def is_allowed_avatar_url(raw_url: str) -> bool:
     """Strict SSRF guard allowing only HTTPS URLs on official TikTok CDN hosts."""
     if not raw_url or len(raw_url) > 2048:
         return False
+    if any(ch in raw_url for ch in ("\t", "\n", "\r", "\\", "@")):
+        return False
     try:
         parsed = urlparse(raw_url.strip())
     except ValueError:
         return False
 
-    if parsed.scheme.lower() != "https":
+    if parsed.scheme.lower() != "https" or parsed.username or parsed.password:
         return False
 
     hostname = (parsed.hostname or "").lower().rstrip(".")
@@ -165,7 +167,7 @@ class AvatarProxy:
                         data = b"".join(chunks)
                         self._cache_put(url, data, ctype)
                         return data, ctype, True
-        except httpx.HTTPError:
+        except (httpx.HTTPError, httpx.InvalidURL):
             pass
 
         return render_fallback_svg(seed), "image/svg+xml", False

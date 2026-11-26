@@ -1,1421 +1,760 @@
 /**
- * SkyClimb (Sabotaj Kulesi) — Deterministic 2D Arcade Physics & State Engine
- *
- * - 1080x1920 virtual canvas with TikTok Safe-Zone layout:
- *   Top 0..210px clear (host bar), Right 907..1080px clear (TikTok buttons),
- *   Bottom 1344..1920px atmospheric tower/debris only (chat overlay sits here).
- * - Fixed timestep 120Hz (dt clamped <= 0.05s) + substepping for boulders.
- * - Object pools for boulders (max 25), particles (250), floating texts (20), comment blocks (6).
+ * SkyClimb V2 Master Orchestrator Engine
+ * - Fixed 120Hz physics + render alpha interpolation (buttery 60/120fps)
+ * - Critically-damped smooth camera + world zoom on big impacts & summit
+ * - HiDPI backing store (preview mode uses 0.5x to cut GPU cost by 75%)
+ * - Like Turbo Fever, 45s Tug-of-War, Sabotage Combo, Last-Fall Ghost Marker
  */
-class SkyClimbEngine {
-  constructor(canvas, avatarCache, audioEngine) {
-    this.canvas = canvas;
-    this.ctx = canvas.getContext("2d", { alpha: false });
-    this.avatars = avatarCache;
-    this.audio = audioEngine;
+(function () {
+  const { clamp, lerp, graphemeTruncate } = window.SkyClimbUtils;
 
-    this.W = 1080;
-    this.H = 1920;
+  class SkyClimbEngine {
+    constructor(canvas, avatarCache, audioEngine, options = {}) {
+      this.canvas = canvas;
+      this.ctx = canvas.getContext("2d", { alpha: false });
+      this.avatars = avatarCache;
+      this.audio = audioEngine;
+      this.isPreview = Boolean(options.isPreview);
 
-    // Safe active gameplay box
-    this.SAFE = {
-      left: 36,
-      right: 888,
-      top: 215,
-      bottom: 1320,
-    };
+      this.W = 1080;
+      this.H = 1920;
+      this.SAFE = { left: 36, right: 888, top: 215, bottom: 1320 };
+      this.towerLeft = 175;
+      this.towerRight = 785;
+      this.towerCenter = (this.towerLeft + this.towerRight) / 2;
+      this.pxPerMeter = 46;
+      this.climberScreenY = 980;
 
-    // Tower geometry
-    this.towerLeft = 175;
-    this.towerRight = 765;
-    this.towerCenter = (this.towerLeft + this.towerRight) / 2;
-    this.pxPerMeter = 42;
-    this.climberScreenY = 980; // Climber stays framed right in the mobile eye-line
+      // HiDPI scaling (preview runs at 0.5x to save GPU)
+      this.dpr = this.isPreview ? 0.5 : Math.min(window.devicePixelRatio || 1, 2);
+      this.canvas.width = Math.round(this.W * this.dpr);
+      this.canvas.height = Math.round(this.H * this.dpr);
 
-    // Config (live-updated via WS)
-    this.config = {
-      tower_height_meters: 100,
-      checkpoint_interval: 25,
-      uninterrupted_climb_seconds: 220,
-      base_rose_drop_min: 2.0,
-      base_rose_drop_max: 15.0,
-      max_boulders_on_screen: 25,
-      max_comment_blocks: 6,
-      comment_cooldown_sec: 10,
-      sound_volume: 0.8,
-      muted: false,
-      show_safe_zone: false,
-    };
-
-    // Palettes per tower level
-    this.palettes = [
-      { name: "SİBER KULE", bg1: "#070b1a", bg2: "#131836", accent: "#00f0ff", accent2: "#ff2e93", ledge: "#1e2a55" },
-      { name: "GÜN BATIMI", bg1: "#14081a", bg2: "#2b1033", accent: "#ff6b35", accent2: "#ffd166", ledge: "#3b1c47" },
-      { name: "MATRİKS", bg1: "#05140e", bg2: "#0a291e", accent: "#10ff88", accent2: "#00e5ff", ledge: "#123d2d" },
-      { name: "ALTIN ZİRVE", bg1: "#171104", bg2: "#2e2108", accent: "#fbbf24", accent2: "#f43f5e", ledge: "#42300e" },
-    ];
-
-    // Game state
-    this.towerLevel = 1;
-    this.meters = 0;
-    this.visualMeters = 0;
-    this.checkpointMeters = 0;
-    this.highestMeters = 0;
-
-    // State machine: CLIMB | HIT | FALLING | STUNNED | RECOVER | JETPACK | ELEVATOR | CELEBRATE
-    this.state = "CLIMB";
-    this.stateTimer = 0;
-    this.fallStartMeters = 0;
-    this.fallTargetMeters = 0;
-    this.fallDuration = 0.65;
-    this.jetpackSpeedBoost = 3.2;
-    this.elevatorTargetMeters = 0;
-    this.likeBoostTimer = 0;
-    this.invulnTimer = 0;
-    this.dangerPulse = 0;
-    this.heartbeatAcc = 0;
-
-    // Climber visual coords
-    this.climberX = this.towerCenter;
-    this.climberY = this.climberScreenY;
-    this.climberDir = 1;
-    this.climberTilt = 0;
-    this.hopPhase = 0;
-
-    // Camera effects
-    this.shakeTime = 0;
-    this.shakeMag = 0;
-    this.flashAlpha = 0;
-    this.flashColor = "#ffffff";
-    this.timeScale = 1.0;
-    this.slowMoTimer = 0;
-
-    // Leaderboards & Impact banner
-    this.saboteurs = [];
-    this.saviors = [];
-    this.banner = null; // { title, sub, avatarUrl, seed, color, timer, maxTimer }
-
-    // Event / Gift Storm queue
-    this.spawnQueue = [];
-    this.pendingRoseAgg = new Map(); // user_id -> { event, count }
-    this.commentCooldowns = new Map();
-
-    // Object Pools
-    this.boulders = Array.from({ length: 40 }, () => ({
-      active: false,
-      x: 0, y: 0, vx: 0, vy: 0, r: 28,
-      rot: 0, vrot: 0,
-      kind: "sabotage",
-      power: 1,
-      count: 1,
-      nickname: "",
-      avatarUrl: "",
-      seed: "u",
-      icon: "🌹",
-      hitDone: false,
-    }));
-
-    this.particles = Array.from({ length: 260 }, () => ({
-      active: false,
-      x: 0, y: 0, vx: 0, vy: 0,
-      size: 6, color: "#00f0ff",
-      life: 0, maxLife: 1, gravity: 450,
-    }));
-
-    this.floatingTexts = Array.from({ length: 24 }, () => ({
-      active: false,
-      x: 0, y: 0, vy: -80,
-      text: "", color: "#ffffff", size: 32,
-      life: 0, maxLife: 1.2,
-    }));
-
-    this.commentBlocks = []; // max 6
-    this.orbs = []; // like boost orbs
-
-    // Pre-generate starfield for cheap rendering
-    this.stars = Array.from({ length: 70 }, (_, i) => ({
-      x: (i * 173) % this.W,
-      y: (i * 293) % this.H,
-      r: (i % 3) + 1.2,
-      speed: 12 + (i % 4) * 9,
-      alpha: 0.25 + (i % 5) * 0.12,
-    }));
-
-    this.onWinCallback = null;
-    this.rafId = null;
-    this.lastTs = 0;
-    this.acc = 0;
-    this.STEP = 1 / 120;
-    this.elapsed = 0;
-  }
-
-  start() {
-    this.lastTs = performance.now();
-    const tick = (now) => {
-      try {
-        const rawDt = (now - this.lastTs) / 1000;
-        this.lastTs = now;
-        const dt = Math.min(Math.max(rawDt, 0), 0.05);
-        this.acc += dt;
-        while (this.acc >= this.STEP) {
-          this._step(this.STEP);
-          this.acc -= this.STEP;
-        }
-        this.render();
-      } catch (err) {
-        console.error("SkyClimb frame error:", err);
-      }
-      this.rafId = requestAnimationFrame(tick);
-    };
-    this.rafId = requestAnimationFrame(tick);
-  }
-
-  stop() {
-    if (this.rafId) cancelAnimationFrame(this.rafId);
-  }
-
-  applyConfig(cfg) {
-    if (!cfg) return;
-    Object.assign(this.config, cfg);
-    if (this.audio) {
-      this.audio.setConfig(this.config.sound_volume, this.config.muted);
-    }
-  }
-
-  applySnapshot(snap) {
-    if (!snap) return;
-    if (typeof snap.tower_level === "number") this.towerLevel = Math.max(1, snap.tower_level);
-    if (typeof snap.current_meters === "number") {
-      this.meters = Math.max(0, Math.min(this.config.tower_height_meters, snap.current_meters));
-      this.visualMeters = this.meters;
-    }
-    if (typeof snap.checkpoint_meters === "number") this.checkpointMeters = snap.checkpoint_meters;
-    if (typeof snap.highest_meters === "number") this.highestMeters = snap.highest_meters;
-    if (Array.isArray(snap.saboteurs)) this.saboteurs = snap.saboteurs;
-    if (Array.isArray(snap.saviors)) this.saviors = snap.saviors;
-  }
-
-  resetRound() {
-    this.meters = 0;
-    this.visualMeters = 0;
-    this.checkpointMeters = 0;
-    this.state = "CLIMB";
-    this.stateTimer = 0;
-    this.invulnTimer = 0;
-    this.likeBoostTimer = 0;
-    this.spawnQueue.length = 0;
-    this.pendingRoseAgg.clear();
-    for (const b of this.boulders) b.active = false;
-    this.orbs.length = 0;
-    this.commentBlocks.length = 0;
-    this._showBanner("YENİ TUR BAŞLADI!", `Hedef: ${this.config.tower_height_meters}m Zirve 🚀`, "", "round", "#00f0ff", 2.2);
-  }
-
-  resetSession() {
-    this.towerLevel = 1;
-    this.highestMeters = 0;
-    this.saboteurs = [];
-    this.saviors = [];
-    this.resetRound();
-  }
-
-  enqueueEvent(ev) {
-    if (!ev) return;
-    if (ev.type === "gift") {
-      this._updateLocalLeaderboard(ev);
-    }
-    if (this.spawnQueue.length >= 300) {
-      if (ev.type === "like" || ev.type === "comment") return;
-      this.spawnQueue.shift();
-    }
-    this.spawnQueue.push(ev);
-  }
-
-  _updateLocalLeaderboard(ev) {
-    const coins = Math.max(1, ev.coins || 1) * Math.max(1, ev.count || 1);
-    const isRescue = ev.effect === "rescue_jetpack" || ev.effect === "rescue_elevator";
-    const list = isRescue ? this.saviors : this.saboteurs;
-    let entry = list.find((item) => item.user_id === ev.user_id);
-    if (!entry) {
-      entry = {
-        user_id: ev.user_id,
-        username: ev.username,
-        nickname: ev.nickname || ev.username,
-        avatar_url: ev.avatar_url,
-        total_coins: 0,
-        action_count: 0,
+      this.config = {
+        tower_height_meters: 100,
+        checkpoint_interval: 25,
+        uninterrupted_climb_seconds: 150,
+        base_rose_drop_min: 2.0,
+        base_rose_drop_max: 15.0,
+        max_boulders_on_screen: 25,
+        max_comment_blocks: 6,
+        comment_cooldown_sec: 8,
+        sound_volume: 0.85,
+        sfx_volume: 0.85,
+        music_volume: 0.35,
+        ambient_music: false,
+        muted: false,
+        show_safe_zone: false,
+        fx_quality: "high",
+        photosensitive_safe: true,
+        like_turbo_per_like: 1.4,
+        combo_window_sec: 2.5,
+        boss_pierces_shield: true,
+        cta_text: "🌹 DÜŞÜR  •  🍩 ROKET  •  💎 ASANSÖR  •  🌌 DEPREM",
+        theme_override: "auto",
       };
-      list.push(entry);
-    }
-    entry.total_coins += coins;
-    entry.action_count += Math.max(1, ev.count || 1);
-    if (ev.avatar_url) entry.avatar_url = ev.avatar_url;
-    list.sort((a, b) => b.total_coins - a.total_coins || b.action_count - a.action_count);
-    if (list.length > 5) list.length = 5;
-  }
 
-  _drainSpawnQueue() {
-    if (this.spawnQueue.length === 0) return;
+      this.towerLevel = 1;
+      this.worldSeed = 20261126;
+      this.resetEpoch = 0;
+      this.checkpointMeters = 0;
+      this.highestMeters = 0;
+      this.paused = false;
+      this.pinnedRival = "";
+      this.lastFall = null;
 
-    // Max 3 event spawns per physics tick batch (prevents gift storm freeze)
-    let budget = 3;
-    while (budget > 0 && this.spawnQueue.length > 0) {
-      const ev = this.spawnQueue.shift();
-      budget--;
-      this._dispatchEvent(ev);
-    }
-  }
+      // Subsystems
+      this.world = new window.SkyClimbWorld.LedgeField(this.towerLeft, this.towerRight);
+      this.world.build(this.config.tower_height_meters, this.config.checkpoint_interval, this.towerLevel, this.worldSeed);
+      this.biomes = new window.SkyClimbBiomes(this.W, this.H, this.towerLeft, this.towerRight);
+      this.climber = new window.SkyClimbClimber(this.world, this.towerLeft, this.towerRight, this.pxPerMeter, this.climberScreenY);
+      this.fx = new window.SkyClimbFX(this.W, this.H, this.SAFE, this.towerLeft, this.towerRight);
+      this.hud = new window.SkyClimbHUD(this.W, this.H, this.SAFE, this.towerLeft, this.towerRight);
 
-  _activeBoulderCount() {
-    let n = 0;
-    for (let i = 0; i < this.boulders.length; i++) {
-      if (this.boulders[i].active) n++;
-    }
-    return n;
-  }
+      // Camera & Time-Scale
+      this.camMeters = 0;
+      this.prevCamMeters = 0;
+      this.camVel = 0;
+      this.worldZoom = 1.0;
+      this.targetZoom = 1.0;
+      this.hitStopTimer = 0;
+      this.slowMoTimer = 0;
+      this.timeScale = 1.0;
 
-  _dispatchEvent(ev) {
-    if (ev.type === "like") {
-      const count = Math.min(6, Math.max(1, Math.round((ev.count || 1) / 3)));
-      for (let i = 0; i < count; i++) {
-        if (this.orbs.length >= 60) this.orbs.shift();
-        this.orbs.push({
-          x: this.towerLeft + 60 + Math.random() * (this.towerRight - this.towerLeft - 120),
-          y: this.SAFE.bottom - 20 + Math.random() * 80,
-          vy: -360 - Math.random() * 140,
-          r: 22,
-          avatarUrl: ev.avatar_url,
-          seed: ev.username || "like",
-        });
-      }
-      this.likeBoostTimer = Math.min(4.0, this.likeBoostTimer + 0.7);
-      if (this.audio) this.audio.playLike();
-      return;
-    }
+      // Viral Mechanics
+      this.feverCharge = 0;
+      this.feverMode = "NORMAL"; // NORMAL | TURBO | HYPER
+      this.hyperLockTimer = 0;
+      this.hyperCooldown = 0;
+      this.likeAbsorbStreak = 0;
+      this.comboCount = 0;
+      this.comboTimer = 0;
+      this.userHitHistory = new Map(); // user_id -> [timestamps]
+      this.tugHistory = []; // { ts, isSabotage, coins }
 
-    if (ev.type === "comment") {
-      const nowSec = this.elapsed;
-      const last = this.commentCooldowns.get(ev.user_id) || -999;
-      if (nowSec - last < this.config.comment_cooldown_sec) return;
-      this.commentCooldowns.set(ev.user_id, nowSec);
-      if (this.commentCooldowns.size > 300) {
-        const firstKey = this.commentCooldowns.keys().next().value;
-        this.commentCooldowns.delete(firstKey);
-      }
+      // Leaderboards
+      this.saboteurs = [];
+      this.saviors = [];
 
-      if (this.commentBlocks.length >= this.config.max_comment_blocks) {
-        this.commentBlocks.shift();
-      }
-      this.commentBlocks.push({
-        x: this.SAFE.left + 18 + Math.random() * 440,
-        y: 690 + Math.random() * 320,
-        text: (ev.comment_text || "").slice(0, 34),
-        nickname: (ev.nickname || ev.username || "İzleyici").slice(0, 16),
-        avatarUrl: ev.avatar_url,
-        seed: ev.username || "chat",
-        life: 6.0,
-        maxLife: 6.0,
-      });
-      if (this.audio) this.audio.playComment();
-      return;
+      // Heartbeat & loop state
+      this.heartbeatAcc = 0;
+      this.elapsed = 0;
+      this.acc = 0;
+      this.STEP = 1 / 120;
+      this.rafId = null;
+      this.lastTs = 0;
+      this.onWinCallback = null;
+
+      // Telemetry tracking
+      this.frameTimes = [];
+      this.fps = 60;
+      this.frameMs = 16.6;
+      this.p95Ms = 16.6;
+      this.lastErrLog = 0;
     }
 
-    if (ev.type === "follow") {
-      this._spawnFloatingText(this.towerCenter, this.climberY - 90, `+TAKİP! ${ev.nickname}`, "#22d3ee", 30);
-      this.likeBoostTimer = Math.min(4.0, this.likeBoostTimer + 1.2);
-      return;
+    get meters() {
+      return this.climber.meters;
     }
 
-    if (ev.type === "gift") {
-      const effect = ev.effect || "sabotage_small";
-      const count = Math.max(1, ev.count || 1);
+    start() {
+      this.lastTs = performance.now();
+      const tick = (now) => {
+        const frameStart = performance.now();
+        try {
+          const rawDt = clamp((now - this.lastTs) / 1000, 0, 0.05);
+          this.lastTs = now;
+          this.acc += rawDt;
+          while (this.acc >= this.STEP) {
+            this._step(this.STEP);
+            this.acc -= this.STEP;
+          }
+          const alpha = this.acc / this.STEP;
+          this.render(alpha);
 
-      if (effect === "rescue_jetpack") {
-        this._activateJetpack(ev);
-        return;
-      }
-      if (effect === "rescue_elevator") {
-        this._activateElevator(ev);
-        return;
-      }
-      if (effect === "earthquake_boss") {
-        this._spawnEarthquakeBoss(ev);
-        return;
-      }
+          // Update ambient music scheduler
+          if (this.audio && !this.isPreview) {
+            this.audio.updateMusic(this.climber.meters, this.feverMode !== "NORMAL", this.paused);
+          }
 
-      // Sabotage boulders (small / big) — merge if storm exceeds cap
-      const maxCap = Math.min(this.boulders.length, this.config.max_boulders_on_screen);
-      const activeNow = this._activeBoulderCount();
-      if (activeNow >= maxCap || count >= 5) {
-        // Spawn one dramatic Mega Boulder representing the entire streak!
-        this._spawnBoulder(ev, count, effect === "sabotage_big");
-      } else {
-        const toSpawn = Math.min(count, maxCap - activeNow);
-        const remainder = count - toSpawn;
-        for (let i = 0; i < toSpawn; i++) {
-          const batchCount = i === 0 && remainder > 0 ? 1 + remainder : 1;
-          this._spawnBoulder(ev, batchCount, effect === "sabotage_big");
-        }
-      }
-    }
-  }
-
-  _spawnBoulder(ev, count, isBig) {
-    const slot = this.boulders.find((b) => !b.active);
-    if (!slot) return;
-
-    const isMega = count > 1 || isBig;
-    slot.active = true;
-    slot.r = isMega ? Math.min(68, 36 + Math.sqrt(count) * 7) : 28;
-    // Aim near climber with slight spread so hits feel exciting & readable
-    const spread = (Math.random() - 0.5) * 260;
-    slot.x = Math.max(this.towerLeft + 40, Math.min(this.towerRight - 40, this.climberX + spread));
-    slot.y = this.SAFE.top + 110;
-    slot.vx = (this.climberX - slot.x) * 0.65;
-    slot.vy = isMega ? 720 : 620 + Math.random() * 160;
-    slot.rot = 0;
-    slot.vrot = (Math.random() - 0.5) * 6;
-    slot.kind = isBig ? "sabotage_big" : "sabotage_small";
-    slot.power = (ev.power || 1.0) * (1 + Math.log2(count) * 0.55);
-    slot.count = count;
-    slot.nickname = ev.nickname || ev.username || "İzleyici";
-    slot.avatarUrl = ev.avatar_url;
-    slot.seed = ev.username || "sabotage";
-    slot.icon = isBig ? "☄️" : "🌹";
-    slot.hitDone = false;
-
-    if (this.audio) this.audio.playBoulderLaunch();
-  }
-
-  _spawnEarthquakeBoss(ev) {
-    this._triggerShake(0.95, 24);
-    this._triggerFlash("#ff2e63", 0.38);
-    if (this.audio) this.audio.playEarthquake();
-
-    // Giant PFP Boss Meteor
-    const slot = this.boulders.find((b) => !b.active);
-    if (slot) {
-      slot.active = true;
-      slot.r = 74;
-      slot.x = this.climberX;
-      slot.y = this.SAFE.top + 90;
-      slot.vx = 0;
-      slot.vy = 780;
-      slot.rot = 0;
-      slot.vrot = 3;
-      slot.kind = "earthquake_boss";
-      slot.power = ev.power || 2.2;
-      slot.count = ev.count || 1;
-      slot.nickname = ev.nickname || ev.username;
-      slot.avatarUrl = ev.avatar_url;
-      slot.seed = ev.username || "boss";
-      slot.icon = "🌌";
-      slot.hitDone = false;
-    }
-    this._showBanner(
-      `${ev.nickname} DEPREM BAŞLATTI! 🌌`,
-      "Zirve sallanıyor — tutunun!!",
-      ev.avatar_url,
-      ev.username,
-      "#ff2e63",
-      3.0
-    );
-  }
-
-  _activateJetpack(ev) {
-    if (this.state === "CELEBRATE") return;
-    this.state = "JETPACK";
-    this.stateTimer = 4.2;
-    this.invulnTimer = 4.5;
-    this.timeScale = 1.0;
-    this.slowMoTimer = 0;
-    this._triggerFlash("#fbbf24", 0.25);
-    this._burstParticles(this.climberX, this.climberY, "#fbbf24", 26);
-    this._showBanner(
-      `${ev.nickname} KURTARDI! 🚀`,
-      "Kalkan + Roket aktif! (+14m)",
-      ev.avatar_url,
-      ev.username,
-      "#10b981",
-      2.6
-    );
-    if (this.audio) this.audio.playJetpack();
-  }
-
-  _activateElevator(ev) {
-    if (this.state === "CELEBRATE") return;
-    const maxM = this.config.tower_height_meters;
-    this.elevatorTargetMeters = Math.min(maxM, this.meters + 22);
-    this.state = "ELEVATOR";
-    this.stateTimer = 1.45;
-    this.invulnTimer = 2.5;
-    this.timeScale = 1.0;
-    this.slowMoTimer = 0;
-    this._triggerFlash("#00f0ff", 0.28);
-    this._burstParticles(this.climberX, this.climberY, "#00f0ff", 32);
-    this._showBanner(
-      `${ev.nickname} ASANSÖR ATTI! 💎`,
-      "+22m Işınlanma!",
-      ev.avatar_url,
-      ev.username,
-      "#00f0ff",
-      2.6
-    );
-    if (this.audio) this.audio.playElevator();
-  }
-
-  _showBanner(title, sub, avatarUrl, seed, color, duration = 2.4) {
-    this.banner = {
-      title,
-      sub,
-      avatarUrl,
-      seed: seed || "user",
-      color,
-      timer: duration,
-      maxTimer: duration,
-    };
-  }
-
-  _triggerShake(duration, mag) {
-    this.shakeTime = Math.max(this.shakeTime, duration);
-    this.shakeMag = Math.max(this.shakeMag, mag);
-  }
-
-  _triggerFlash(color, alpha) {
-    this.flashColor = color;
-    this.flashAlpha = Math.max(this.flashAlpha, alpha);
-  }
-
-  _burstParticles(x, y, color, count) {
-    let spawned = 0;
-    for (let i = 0; i < this.particles.length && spawned < count; i++) {
-      const p = this.particles[i];
-      if (p.active) continue;
-      p.active = true;
-      p.x = x;
-      p.y = y;
-      const ang = Math.random() * Math.PI * 2;
-      const spd = 120 + Math.random() * 440;
-      p.vx = Math.cos(ang) * spd;
-      p.vy = Math.sin(ang) * spd - 140;
-      p.size = 4 + Math.random() * 8;
-      p.color = color;
-      p.maxLife = 0.45 + Math.random() * 0.55;
-      p.life = p.maxLife;
-      p.gravity = 520;
-      spawned++;
-    }
-  }
-
-  _spawnFloatingText(x, y, text, color, size = 32) {
-    const slot = this.floatingTexts.find((f) => !f.active);
-    if (!slot) return;
-    slot.active = true;
-    slot.x = x;
-    slot.y = y;
-    slot.vy = -95;
-    slot.text = text;
-    slot.color = color;
-    slot.size = size;
-    slot.maxLife = 1.35;
-    slot.life = slot.maxLife;
-  }
-
-  _step(rawDt) {
-    this.elapsed += rawDt;
-    this._drainSpawnQueue();
-
-    // Handle hit-stop & dramatic slow-motion smoothly
-    if (this.slowMoTimer > 0) {
-      this.slowMoTimer -= rawDt;
-      if (this.slowMoTimer <= 0) this.timeScale = 1.0;
-    }
-    const dt = rawDt * this.timeScale;
-
-    if (this.shakeTime > 0) this.shakeTime = Math.max(0, this.shakeTime - rawDt);
-    if (this.flashAlpha > 0) this.flashAlpha = Math.max(0, this.flashAlpha - rawDt * 1.4);
-    if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - rawDt);
-    if (this.likeBoostTimer > 0) this.likeBoostTimer = Math.max(0, this.likeBoostTimer - rawDt);
-
-    if (this.banner) {
-      this.banner.timer -= rawDt;
-      if (this.banner.timer <= 0) this.banner = null;
-    }
-
-    // Update Danger Zone pulse (80m+)
-    const maxM = this.config.tower_height_meters;
-    if (this.meters >= maxM * 0.8 && this.state !== "CELEBRATE") {
-      this.dangerPulse += rawDt * 6;
-      this.heartbeatAcc += rawDt;
-      if (this.heartbeatAcc >= 0.72) {
-        this.heartbeatAcc = 0;
-        if (this.audio) this.audio.playHeartbeat();
-      }
-    } else {
-      this.dangerPulse = 0;
-    }
-
-    // Update climber state machine
-    this._updateClimber(rawDt, dt);
-
-    // Smooth camera tracking
-    this.visualMeters += (this.meters - this.visualMeters) * Math.min(1, rawDt * 12);
-
-    // Update boulders with substepping to prevent tunneling
-    this._updateBoulders(dt);
-
-    // Update like orbs
-    for (let i = this.orbs.length - 1; i >= 0; i--) {
-      const o = this.orbs[i];
-      o.y += o.vy * dt;
-      o.x += Math.sin(this.elapsed * 5 + i) * 35 * dt;
-      if (o.y < this.SAFE.top + 40) {
-        this.orbs.splice(i, 1);
-      }
-    }
-
-    // Update comment blocks
-    for (let i = this.commentBlocks.length - 1; i >= 0; i--) {
-      const cb = this.commentBlocks[i];
-      cb.life -= rawDt;
-      if (cb.life <= 0) this.commentBlocks.splice(i, 1);
-    }
-
-    // Update pooled particles
-    for (let i = 0; i < this.particles.length; i++) {
-      const p = this.particles[i];
-      if (!p.active) continue;
-      p.life -= rawDt;
-      if (p.life <= 0) {
-        p.active = false;
-        continue;
-      }
-      p.vy += p.gravity * rawDt;
-      p.x += p.vx * rawDt;
-      p.y += p.vy * rawDt;
-    }
-
-    // Update floating texts
-    for (let i = 0; i < this.floatingTexts.length; i++) {
-      const f = this.floatingTexts[i];
-      if (!f.active) continue;
-      f.life -= rawDt;
-      if (f.life <= 0) {
-        f.active = false;
-        continue;
-      }
-      f.y += f.vy * rawDt;
-    }
-  }
-
-  _updateClimber(rawDt, dt) {
-    const maxM = this.config.tower_height_meters;
-    const baseRate = maxM / Math.max(30, this.config.uninterrupted_climb_seconds);
-    const boostMult = this.likeBoostTimer > 0 ? 1.55 : 1.0;
-
-    switch (this.state) {
-      case "CLIMB":
-      case "RECOVER": {
-        this.meters = Math.min(maxM, this.meters + baseRate * boostMult * dt);
-        this.hopPhase += dt * (7.5 * boostMult);
-        // Zig-zag across tower ledges
-        const span = (this.towerRight - this.towerLeft - 170) * 0.5;
-        this.climberX = this.towerCenter + Math.sin(this.meters * 0.42) * span;
-        this.climberTilt = Math.cos(this.meters * 0.42) * 0.14;
-
-        if (this.state === "RECOVER") {
-          this.stateTimer -= rawDt;
-          if (this.stateTimer <= 0) this.state = "CLIMB";
-        }
-        this._checkProgressMilestones();
-        break;
-      }
-
-      case "JETPACK": {
-        this.stateTimer -= rawDt;
-        this.meters = Math.min(maxM, this.meters + this.jetpackSpeedBoost * dt);
-        this.climberX += (this.towerCenter - this.climberX) * Math.min(1, dt * 6);
-        this.climberTilt = 0;
-        if (Math.random() < 0.55) {
-          this._burstParticles(this.climberX, this.climberY + 42, "#fbbf24", 1);
-        }
-        this._checkProgressMilestones();
-        if (this.state !== "CELEBRATE" && this.stateTimer <= 0) {
-          this.state = "RECOVER";
-          this.stateTimer = 1.0;
-        }
-        break;
-      }
-
-      case "ELEVATOR": {
-        this.stateTimer -= rawDt;
-        this.meters = Math.min(maxM, this.meters + (this.elevatorTargetMeters - this.meters) * Math.min(1, dt * 4.5) + 4 * dt);
-        this.climberX += (this.towerCenter - this.climberX) * Math.min(1, dt * 8);
-        this.climberTilt = 0;
-        this._checkProgressMilestones();
-        if (this.state !== "CELEBRATE" && (this.stateTimer <= 0 || this.meters >= this.elevatorTargetMeters - 0.2)) {
-          this.state = "RECOVER";
-          this.stateTimer = 1.2;
-        }
-        break;
-      }
-
-      case "HIT": {
-        // 100ms freeze frame (hit-stop) for visceral impact!
-        this.stateTimer -= rawDt;
-        if (this.stateTimer <= 0) {
-          this.state = "FALLING";
-          this.stateTimer = 0;
-          this.timeScale = 0.35; // 0.3s dramatic slow-mo right as fall begins
-          this.slowMoTimer = 0.28;
-        }
-        break;
-      }
-
-      case "FALLING": {
-        this.stateTimer += rawDt;
-        const t = Math.min(1, this.stateTimer / this.fallDuration);
-        const eased = 1 - Math.pow(1 - t, 2);
-        this.meters = this.fallStartMeters + (this.fallTargetMeters - this.fallStartMeters) * eased;
-        this.climberTilt += dt * 14;
-        if (t >= 1) {
-          this.meters = this.fallTargetMeters;
-          this.climberTilt = 0;
-          this.state = "STUNNED";
-          this.stateTimer = 0.85;
-        }
-        break;
-      }
-
-      case "STUNNED": {
-        this.stateTimer -= rawDt;
-        if (this.stateTimer <= 0) {
-          this.state = "RECOVER";
-          this.stateTimer = 1.35;
-          this.invulnTimer = 1.35;
-        }
-        break;
-      }
-
-      case "CELEBRATE": {
-        this.stateTimer -= rawDt;
-        if (Math.random() < 0.35) {
-          const colors = ["#00f0ff", "#ff2e93", "#fbbf24", "#10b981"];
-          this._burstParticles(
-            this.SAFE.left + Math.random() * (this.SAFE.right - this.SAFE.left),
-            450 + Math.random() * 400,
-            colors[Math.floor(Math.random() * colors.length)],
-            3
-          );
-        }
-        if (this.stateTimer <= 0) {
-          this.towerLevel += 1;
-          this.meters = 0;
-          this.visualMeters = 0;
-          this.checkpointMeters = 0;
-          this.state = "CLIMB";
-          this.invulnTimer = 2.0;
-          this._showBanner(`KULE #${this.towerLevel} BAŞLADI!`, "Daha zorlu tırmanış!", "", "lvl", "#00f0ff", 2.4);
-        }
-        break;
-      }
-    }
-  }
-
-  _checkProgressMilestones() {
-    const maxM = this.config.tower_height_meters;
-    if (this.meters > this.highestMeters) {
-      this.highestMeters = this.meters;
-    }
-
-    const cpInterval = this.config.checkpoint_interval;
-    const nextCp = Math.floor(this.meters / cpInterval) * cpInterval;
-    if (nextCp > this.checkpointMeters && nextCp < maxM) {
-      this.checkpointMeters = nextCp;
-      this._burstParticles(this.climberX, this.climberY, "#10b981", 28);
-      this._spawnFloatingText(this.climberX, this.climberY - 70, `CHECKPOINT ${nextCp}m! 🔒`, "#10b981", 34);
-      if (this.audio) this.audio.playCheckpoint();
-    }
-
-    if (this.meters >= maxM && this.state !== "CELEBRATE") {
-      this.meters = maxM;
-      this.state = "CELEBRATE";
-      this.stateTimer = 5.5;
-      this._triggerFlash("#fbbf24", 0.45);
-      this._burstParticles(this.climberX, this.climberY - 40, "#fbbf24", 65);
-      if (this.audio) this.audio.playVictory();
-      if (typeof this.onWinCallback === "function") {
-        this.onWinCallback();
-      }
-    }
-  }
-
-  _updateBoulders(dt) {
-    const climberR = 34;
-    for (let i = 0; i < this.boulders.length; i++) {
-      const b = this.boulders[i];
-      if (!b.active) continue;
-
-      const distStep = Math.hypot(b.vx * dt, b.vy * dt);
-      const maxMove = Math.max(4, b.r * 0.45);
-      const substeps = Math.min(8, Math.max(1, Math.ceil(distStep / maxMove)));
-      const subDt = dt / substeps;
-
-      for (let s = 0; s < substeps; s++) {
-        b.x += b.vx * subDt;
-        b.y += b.vy * subDt;
-        b.rot += b.vrot * subDt;
-
-        // Bounce softly inside tower walls
-        if (b.x - b.r < this.towerLeft) {
-          b.x = this.towerLeft + b.r;
-          b.vx = Math.abs(b.vx) * 0.8;
-        } else if (b.x + b.r > this.towerRight) {
-          b.x = this.towerRight - b.r;
-          b.vx = -Math.abs(b.vx) * 0.8;
-        }
-
-        if (!b.hitDone) {
-          const dx = b.x - this.climberX;
-          const dy = b.y - this.climberY;
-          const hitDist = b.r + climberR;
-          if (dx * dx + dy * dy <= hitDist * hitDist) {
-            this._handleBoulderHit(b);
-            break;
+          // Track frame metrics
+          const dur = performance.now() - frameStart;
+          this.frameTimes.push(dur);
+          if (this.frameTimes.length > 60) this.frameTimes.shift();
+          this.fps = rawDt > 0.0005 ? lerp(this.fps, Math.min(120, 1 / rawDt), 0.1) : this.fps;
+          this.frameMs = dur;
+          if (this.frameTimes.length >= 10) {
+            const sorted = [...this.frameTimes].sort((a, b) => a - b);
+            this.p95Ms = sorted[Math.floor(sorted.length * 0.95)];
+          }
+        } catch (err) {
+          if (now - this.lastErrLog > 2000) {
+            this.lastErrLog = now;
+            console.error("SkyClimb frame error:", err);
           }
         }
+        this.rafId = requestAnimationFrame(tick);
+      };
+      this.rafId = requestAnimationFrame(tick);
+    }
+
+    stop() {
+      if (this.rafId) cancelAnimationFrame(this.rafId);
+    }
+
+    getTelemetry() {
+      return {
+        fps: Number(this.fps.toFixed(1)),
+        frame_ms: Number(this.frameMs.toFixed(2)),
+        p95_ms: Number(this.p95Ms.toFixed(2)),
+        active_boulders: this.fx.activeBoulderCount(),
+        active_particles: this.fx.activeParticleCount(),
+        audio_state: this.audio ? this.audio.getStateLabel() : "none",
+        climber_state: this.climber.state,
+        meters: Number(this.climber.meters.toFixed(1)),
+        fever_charge: Number(this.feverCharge.toFixed(1)),
+        combo: this.comboCount,
+      };
+    }
+
+    applyConfig(cfg) {
+      if (!cfg) return;
+      const rebuildNeeded =
+        cfg.tower_height_meters !== this.config.tower_height_meters ||
+        cfg.checkpoint_interval !== this.config.checkpoint_interval;
+      Object.assign(this.config, cfg);
+      if (rebuildNeeded) {
+        this.world.build(
+          this.config.tower_height_meters,
+          this.config.checkpoint_interval,
+          this.towerLevel,
+          this.worldSeed
+        );
+        if (this.climber.meters >= this.config.tower_height_meters) {
+          this.climber.jumpToMeters(Math.max(0, this.config.tower_height_meters - 10));
+        }
       }
-
-      if (b.y - b.r > this.H + 80) {
-        b.active = false;
-      }
-    }
-  }
-
-  _handleBoulderHit(b) {
-    b.hitDone = true;
-    b.active = false;
-
-    // Shielded / Invulnerable (Jetpack or Elevator) shatters boulders!
-    if (this.state === "JETPACK" || this.state === "ELEVATOR" || this.invulnTimer > 0) {
-      this._burstParticles(b.x, b.y, "#fbbf24", 18);
-      this._spawnFloatingText(b.x, b.y - 30, "KALKAN KIRDI! 🛡️", "#fbbf24", 26);
-      if (this.audio) this.audio.playShieldDeflect();
-      return;
-    }
-
-    if (this.state === "CELEBRATE") return;
-
-    // Height-scaled drop math (small drop near bottom, dramatic drop near top!)
-    const ratio = Math.min(1, Math.max(0, this.meters / this.config.tower_height_meters));
-    const baseDrop =
-      this.config.base_rose_drop_min +
-      (this.config.base_rose_drop_max - this.config.base_rose_drop_min) * ratio;
-    const rawDrop = baseDrop * b.power;
-
-    // Earthquake boss can break 1 checkpoint back; normal gifts respect current checkpoint
-    let floorLimit = this.checkpointMeters;
-    if (b.kind === "earthquake_boss" && this.checkpointMeters >= this.config.checkpoint_interval) {
-      floorLimit = Math.max(0, this.checkpointMeters - this.config.checkpoint_interval);
-      this.checkpointMeters = floorLimit;
-    }
-
-    const newMeters = Math.max(floorLimit, this.meters - rawDrop);
-    const lost = this.meters - newMeters;
-    if (lost <= 0.05) {
-      this._burstParticles(this.climberX, this.climberY, "#10b981", 16);
-      const guardText = this.checkpointMeters > 0 ? "CHECKPOINT KORUDU! 🔒" : "ZEMİN KORUDU! 🛡️";
-      this._spawnFloatingText(this.climberX, this.climberY - 65, guardText, "#10b981", 28);
-      if (this.audio) this.audio.playShieldDeflect();
-      return;
-    }
-
-    this.fallStartMeters = this.meters;
-    this.fallTargetMeters = newMeters;
-    this.fallDuration = Math.min(0.9, 0.35 + lost * 0.025);
-    this.state = "HIT";
-    this.stateTimer = 0.095; // 95ms hit-stop!
-
-    this._triggerShake(0.35, b.kind === "earthquake_boss" ? 22 : 13);
-    this._triggerFlash("#ff2e63", 0.28);
-    this._burstParticles(this.climberX, this.climberY, "#ff3b7f", 26);
-    this._spawnFloatingText(this.climberX, this.climberY - 75, `-${lost.toFixed(1)}m 😈`, "#ff3b7f", 38);
-
-    const countTag = b.count > 1 ? ` (x${b.count})` : "";
-    this._showBanner(
-      `${b.nickname}${countTag} DÜŞÜRDÜ! 😈`,
-      `-${lost.toFixed(1)}m aşağı yuvarlandı!`,
-      b.avatarUrl,
-      b.seed,
-      "#ff3b7f",
-      2.3
-    );
-
-    if (this.audio) this.audio.playHit();
-  }
-
-  /* ===================== RENDERING ===================== */
-
-  render() {
-    const ctx = this.ctx;
-    const pal = this.palettes[(this.towerLevel - 1) % this.palettes.length];
-
-    ctx.save();
-    // Apply screen shake
-    if (this.shakeTime > 0) {
-      const sx = (Math.random() - 0.5) * 2 * this.shakeMag;
-      const sy = (Math.random() - 0.5) * 2 * this.shakeMag;
-      ctx.translate(sx, sy);
-    }
-
-    // 1. Background gradient + scrolling stars
-    const grad = ctx.createLinearGradient(0, 0, 0, this.H);
-    grad.addColorStop(0, pal.bg1);
-    grad.addColorStop(1, pal.bg2);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, this.W, this.H);
-
-    for (let i = 0; i < this.stars.length; i++) {
-      const st = this.stars[i];
-      const y = (st.y + this.visualMeters * st.speed) % this.H;
-      ctx.fillStyle = `rgba(255,255,255,${st.alpha})`;
-      ctx.beginPath();
-      ctx.arc(st.x, y, st.r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // 2. Tower Shaft & Checkpoints & Ledges
-    this._renderTower(ctx, pal);
-
-    // 3. Like Orbs & Comment Blocks
-    this._renderOrbs(ctx);
-    this._renderCommentBlocks(ctx);
-
-    // 4. Climber Avatar
-    this._renderClimber(ctx, pal);
-
-    // 5. Boulders (with PFP)
-    this._renderBoulders(ctx);
-
-    // 6. Particles & Floating Combat Text
-    this._renderParticles(ctx);
-    this._renderFloatingTexts(ctx);
-
-    // 7. Danger Zone Vignette (80m+)
-    if (this.dangerPulse > 0) {
-      const a = 0.12 + Math.abs(Math.sin(this.dangerPulse)) * 0.22;
-      ctx.strokeStyle = `rgba(255, 35, 90, ${a})`;
-      ctx.lineWidth = 36;
-      ctx.strokeRect(18, 18, this.W - 36, this.H - 36);
-    }
-
-    // 8. Impact Flash
-    if (this.flashAlpha > 0) {
-      ctx.fillStyle = this.flashColor;
-      ctx.globalAlpha = this.flashAlpha;
-      ctx.fillRect(0, 0, this.W, this.H);
-      ctx.globalAlpha = 1;
-    }
-
-    // 9. Safe-Zone HUD (Top CTA, Giant Meter Counter, Mini-Leaderboard, Impact Banner, Celebrate Overlay)
-    this._renderHUD(ctx, pal);
-
-    // 10. Optional TikTok Safe-Zone Guide Overlay
-    if (this.config.show_safe_zone) {
-      this._renderSafeZoneGuide(ctx);
-    }
-
-    ctx.restore();
-  }
-
-  _meterToY(m) {
-    return this.climberScreenY - (m - this.visualMeters) * this.pxPerMeter;
-  }
-
-  _renderTower(ctx, pal) {
-    // Tower interior shadow
-    ctx.fillStyle = "rgba(8, 12, 28, 0.72)";
-    ctx.fillRect(this.towerLeft, 0, this.towerRight - this.towerLeft, this.H);
-
-    // Side neon rails
-    ctx.strokeStyle = pal.accent;
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.moveTo(this.towerLeft, 0);
-    ctx.lineTo(this.towerLeft, this.H);
-    ctx.moveTo(this.towerRight, 0);
-    ctx.lineTo(this.towerRight, this.H);
-    ctx.stroke();
-
-    // Meter grid lines & Ledges
-    const minVisibleM = Math.max(0, Math.floor(this.visualMeters - 24));
-    const maxVisibleM = Math.min(this.config.tower_height_meters, Math.ceil(this.visualMeters + 24));
-
-    for (let m = minVisibleM; m <= maxVisibleM; m += 2) {
-      const y = this._meterToY(m);
-      const isCp = m > 0 && m % this.config.checkpoint_interval === 0;
-      const isTop = m === this.config.tower_height_meters;
-
-      if (isTop) {
-        // Finish Line Banner at 100m
-        ctx.fillStyle = "#fbbf24";
-        ctx.fillRect(this.towerLeft, y - 10, this.towerRight - this.towerLeft, 18);
-        ctx.fillStyle = "#070913";
-        ctx.font = "900 22px Segoe UI, sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText(`🏆 ZİRVE ${this.config.tower_height_meters}m — KUPAYI KAP! 🏆`, this.towerCenter, y + 6);
-      } else if (isCp) {
-        const unlocked = this.checkpointMeters >= m;
-        ctx.strokeStyle = unlocked ? "#10b981" : "rgba(16, 185, 129, 0.45)";
-        ctx.lineWidth = 4;
-        ctx.setLineDash([14, 10]);
-        ctx.beginPath();
-        ctx.moveTo(this.towerLeft + 6, y);
-        ctx.lineTo(this.towerRight - 6, y);
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        ctx.fillStyle = unlocked ? "#10b981" : "#94a3b8";
-        ctx.font = "800 20px Segoe UI, sans-serif";
-        ctx.textAlign = "left";
-        ctx.fillText(`🔒 CHECKPOINT ${m}m`, this.towerLeft + 16, y - 10);
-      } else if (m % 4 === 0) {
-        // Zig-zag climbing ledges
-        const ledgeW = Math.max(115, 195 - (this.towerLevel - 1) * 12);
-        const span = (this.towerRight - this.towerLeft - ledgeW - 40) * 0.5;
-        const lx = this.towerCenter + Math.sin(m * 0.42) * span - ledgeW * 0.5;
-        ctx.fillStyle = pal.ledge;
-        this._roundRect(ctx, lx, y, ledgeW, 14, 7, true, false);
-        ctx.fillStyle = pal.accent;
-        ctx.fillRect(lx + 10, y, ledgeW - 20, 3);
-      }
-
-      if (m % 10 === 0 && m > 0) {
-        ctx.fillStyle = "rgba(255,255,255,0.45)";
-        ctx.font = "700 20px Segoe UI, sans-serif";
-        ctx.textAlign = "right";
-        ctx.fillText(`${m}m`, this.towerLeft - 14, y + 7);
-      }
-    }
-  }
-
-  _renderClimber(ctx, pal) {
-    // Blink during recovery i-frames
-    if (this.state === "RECOVER" && Math.floor(this.elapsed * 18) % 2 === 0) {
-      return;
-    }
-
-    const x = this.climberX;
-    const hop = this.state === "CLIMB" ? Math.abs(Math.sin(this.hopPhase)) * 12 : 0;
-    const y = this.climberY - hop;
-
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(this.climberTilt);
-
-    // Shield aura during Jetpack / Elevator / i-frames
-    if (this.state === "JETPACK" || this.state === "ELEVATOR" || this.invulnTimer > 0) {
-      ctx.beginPath();
-      ctx.arc(0, 0, 56 + Math.sin(this.elapsed * 10) * 4, 0, Math.PI * 2);
-      ctx.fillStyle = this.state === "ELEVATOR" ? "rgba(0, 240, 255, 0.2)" : "rgba(251, 191, 36, 0.22)";
-      ctx.fill();
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = this.state === "ELEVATOR" ? "#00f0ff" : "#fbbf24";
-      ctx.stroke();
-    }
-
-    // Jetpack flame
-    if (this.state === "JETPACK") {
-      ctx.fillStyle = "#ff6b35";
-      ctx.beginPath();
-      ctx.moveTo(-18, 28);
-      ctx.lineTo(18, 28);
-      ctx.lineTo(0, 74 + Math.random() * 24);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    // Body (cute neon capsule climber)
-    ctx.fillStyle = pal.accent;
-    this._roundRect(ctx, -26, -12, 52, 50, 18, true, false);
-    // Visor / Face
-    ctx.fillStyle = "#0b1120";
-    this._roundRect(ctx, -22, -46, 44, 38, 16, true, false);
-    ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = 3;
-    ctx.stroke();
-
-    // Eyes (expressive based on state!)
-    ctx.fillStyle = this.state === "FALLING" || this.state === "HIT" ? "#ff2e63" : "#00f0ff";
-    if (this.state === "STUNNED") {
-      ctx.font = "900 18px Segoe UI, sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText("X   X", 0, -21);
-    } else {
-      ctx.beginPath();
-      ctx.arc(-9, -27, 5, 0, Math.PI * 2);
-      ctx.arc(9, -27, 5, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Stunned spinning stars
-    if (this.state === "STUNNED") {
-      for (let k = 0; k < 3; k++) {
-        const ang = this.elapsed * 7 + (k * Math.PI * 2) / 3;
-        ctx.font = "22px Segoe UI, sans-serif";
-        ctx.fillText("⭐", Math.cos(ang) * 34, -58 + Math.sin(ang) * 10);
+      if (this.audio) {
+        this.audio.setConfig(this.config);
       }
     }
 
-    ctx.restore();
-  }
+    applySnapshot(snap) {
+      if (!snap) return;
+      if (typeof snap.reset_epoch === "number") this.resetEpoch = snap.reset_epoch;
+      if (typeof snap.world_seed === "number") this.worldSeed = snap.world_seed;
+      if (typeof snap.tower_level === "number") this.towerLevel = Math.max(1, snap.tower_level);
+      if (typeof snap.paused === "boolean") this.paused = snap.paused;
+      if (typeof snap.pinned_rival === "string") this.pinnedRival = snap.pinned_rival;
+      if (snap.last_fall) this.lastFall = snap.last_fall;
+      if (typeof snap.checkpoint_meters === "number") this.checkpointMeters = snap.checkpoint_meters;
+      if (typeof snap.highest_meters === "number") this.highestMeters = snap.highest_meters;
+      if (Array.isArray(snap.saboteurs)) this.saboteurs = snap.saboteurs;
+      if (Array.isArray(snap.saviors)) this.saviors = snap.saviors;
 
-  _renderBoulders(ctx) {
-    for (let i = 0; i < this.boulders.length; i++) {
-      const b = this.boulders[i];
-      if (!b.active) continue;
+      this.world.build(
+        this.config.tower_height_meters,
+        this.config.checkpoint_interval,
+        this.towerLevel,
+        this.worldSeed
+      );
+      if (typeof snap.current_meters === "number") {
+        const m = clamp(snap.current_meters, 0, this.config.tower_height_meters);
+        this.climber.jumpToMeters(m);
+        this.camMeters = m;
+        this.prevCamMeters = m;
+      }
+    }
 
-      ctx.save();
-      ctx.translate(b.x, b.y);
+    handleControlAction(data) {
+      if (!data) return;
+      const act = data.action;
+      if (act === "reset_round") {
+        if (typeof data.reset_epoch === "number") this.resetEpoch = data.reset_epoch;
+        this.resetRound();
+      } else if (act === "reset_session") {
+        if (typeof data.reset_epoch === "number") this.resetEpoch = data.reset_epoch;
+        if (typeof data.world_seed === "number") this.worldSeed = data.world_seed;
+        this.resetSession();
+      } else if (act === "pause" || act === "panic_freeze") {
+        this.paused = true;
+        if (act === "panic_freeze") this.fx.spawnQueue.length = 0;
+      } else if (act === "resume") {
+        this.paused = false;
+      } else if (act === "set_rival") {
+        this.pinnedRival = data.text || "";
+      } else if (act === "clear_rival") {
+        this.pinnedRival = "";
+      } else if (act === "jump_to") {
+        const target = clamp(Number(data.value || 85), 0, this.config.tower_height_meters - 1);
+        this.climber.jumpToMeters(target);
+        this.checkpointMeters = Math.floor(target / this.config.checkpoint_interval) * this.config.checkpoint_interval;
+        this.camMeters = this.climber.meters;
+      } else if (act === "test_checkpoint") {
+        const cp = this.config.checkpoint_interval;
+        this.climber.jumpToMeters(cp);
+        this.checkpointMeters = cp;
+        this.fx.burst(this.climber.x, this.climberScreenY - 30, "#10b981", 28);
+        if (this.audio) this.audio.playCheckpoint();
+      } else if (act === "test_victory") {
+        const target = Math.max(1, this.config.tower_height_meters - 1.5);
+        this.climber.jumpToMeters(target);
+        this.camMeters = target;
+      } else if (act === "test_fever") {
+        this.feverCharge = 100;
+        this.feverMode = "HYPER";
+        this.hyperLockTimer = 6.0;
+        this.fx.triggerFlash("#fbbf24", 0.2, this.config.photosensitive_safe);
+        this.hud.pushBanner("🔥 HYPER FEVER AKTİF!", "2.5x Süper Tırmanış Hızı!", "", "fever", "#fbbf24", 2.4, 3);
+        if (this.audio) this.audio.playFever();
+      } else if (act === "test_boss") {
+        this.enqueueEvent({
+          type: "gift",
+          user_id: "studio_boss",
+          username: "studyotest",
+          nickname: "Stüdyo Boss",
+          gift_name: "Galaxy",
+          coins: 1000,
+          count: 1,
+          effect: "earthquake_boss",
+          power: 2.2,
+        });
+      } else if (act === "sound_test") {
+        if (this.audio) {
+          this.audio.unlock();
+          this.audio.playCheckpoint();
+        }
+      }
+    }
 
-      // Outer danger glow
-      ctx.beginPath();
-      ctx.arc(0, 0, b.r + 6, 0, Math.PI * 2);
-      ctx.fillStyle =
-        b.kind === "earthquake_boss"
-          ? "rgba(255, 46, 99, 0.35)"
-          : "rgba(255, 59, 127, 0.25)";
-      ctx.fill();
+    resetRound() {
+      this.checkpointMeters = 0;
+      this.lastFall = null;
+      this.feverCharge = 0;
+      this.feverMode = "NORMAL";
+      this.comboCount = 0;
+      this.fx.reset();
+      this.hud.reset();
+      this.world.build(this.config.tower_height_meters, this.config.checkpoint_interval, this.towerLevel, this.worldSeed);
+      this.climber.reset(0, 0);
+      this.camMeters = 0;
+      this.prevCamMeters = 0;
+      this.hud.pushBanner("YENİ TUR BAŞLADI!", `Hedef: ${this.config.tower_height_meters}m Zirve 🚀`, "", "round", "#00f0ff", 2.2, 2);
+    }
 
-      // Circular PFP inside boulder
-      const bmp = this.avatars ? this.avatars.get(b.avatarUrl, b.seed) : null;
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(0, 0, b.r, 0, Math.PI * 2);
-      ctx.clip();
-      if (bmp) {
-        ctx.drawImage(bmp, -b.r, -b.r, b.r * 2, b.r * 2);
+    resetSession() {
+      this.towerLevel = 1;
+      this.highestMeters = 0;
+      this.saboteurs = [];
+      this.saviors = [];
+      this.tugHistory = [];
+      this.userHitHistory.clear();
+      this.resetRound();
+    }
+
+    enqueueEvent(ev) {
+      if (!ev) return;
+      if (ev.type === "gift") {
+        this._updateLocalLeaderboard(ev);
+        const coins = Math.max(1, ev.coins || 1) * Math.max(1, ev.count || 1);
+        const isRescue = ev.effect === "rescue_jetpack" || ev.effect === "rescue_elevator";
+        this.tugHistory.push({ ts: this.elapsed, isSabotage: !isRescue, coins });
+        if (this.tugHistory.length > 200) this.tugHistory.shift();
+      }
+      if (this.fx.spawnQueue.length >= 300) {
+        if (ev.type === "like" || ev.type === "comment") return;
+        this.fx.spawnQueue.shift();
+      }
+      this.fx.spawnQueue.push(ev);
+    }
+
+    _updateLocalLeaderboard(ev) {
+      const coins = Math.max(1, ev.coins || 1) * Math.max(1, ev.count || 1);
+      const isRescue = ev.effect === "rescue_jetpack" || ev.effect === "rescue_elevator";
+      const list = isRescue ? this.saviors : this.saboteurs;
+      let entry = list.find((item) => item.user_id === ev.user_id);
+      if (!entry) {
+        entry = {
+          user_id: ev.user_id,
+          username: ev.username,
+          nickname: ev.nickname || ev.username,
+          avatar_url: ev.avatar_url,
+          total_coins: 0,
+          action_count: 0,
+        };
+        list.push(entry);
+      }
+      entry.total_coins += coins;
+      entry.action_count += Math.max(1, ev.count || 1);
+      if (ev.avatar_url) entry.avatar_url = ev.avatar_url;
+      list.sort((a, b) => b.total_coins - a.total_coins || b.action_count - a.action_count);
+      if (list.length > 5) list.length = 5;
+    }
+
+    _drainQueue(rawDt) {
+      this.fx.spawnCooldown -= rawDt;
+      if (this.fx.spawnCooldown > 0 || this.fx.spawnQueue.length === 0) return;
+
+      // Time-based 90ms throttle so 100-Rose bursts never dump into a single frame wall!
+      const ev = this.fx.spawnQueue.shift();
+      this.fx.spawnCooldown = ev.type === "gift" ? 0.09 : 0.03;
+
+      if (ev.type === "gift" && (!ev.effect || ev.effect.startsWith("sabotage") || ev.effect === "earthquake_boss")) {
+        // Coalesce additional pending Rose gifts in queue from same user/type into one mega telegraph
+        let mergedCount = ev.count || 1;
+        for (let i = this.fx.spawnQueue.length - 1; i >= 0 && mergedCount < 30; i--) {
+          const q = this.fx.spawnQueue[i];
+          if (q.type === "gift" && q.user_id === ev.user_id && q.effect === ev.effect) {
+            mergedCount += q.count || 1;
+            this.fx.spawnQueue.splice(i, 1);
+          }
+        }
+        ev.count = mergedCount;
+      }
+
+      this._dispatchEvent(ev);
+    }
+
+    _dispatchEvent(ev) {
+      if (ev.type === "like") {
+        this.fx.spawnLikeOrbs(ev);
+        return;
+      }
+      if (ev.type === "comment") {
+        this.hud.addComment(ev, this.climber.x, this.config, this.elapsed);
+        if (this.audio) this.audio.playComment();
+        return;
+      }
+      if (ev.type === "follow") {
+        this.fx.spawnText(this.climber.x, this.climberScreenY - 95, `+TAKİP! ${graphemeTruncate(ev.nickname, 12)}`, "#22d3ee", 28);
+        this.feverCharge = Math.min(100, this.feverCharge + 10);
+        if (this.audio) this.audio.playFollow();
+        return;
+      }
+      if (ev.type === "gift") {
+        const eff = ev.effect || "sabotage_small";
+        if (eff === "rescue_jetpack") {
+          const savedNearTelegraph = this.fx.telegraphs.some((t) => t.timer < 0.55);
+          this.climber.activateJetpack(4.2);
+          this.fx.triggerFlash("#fbbf24", 0.2, this.config.photosensitive_safe);
+          this.fx.spawnShockwave(this.climber.x, this.climberScreenY - 35, 170, "#fbbf24");
+          if (savedNearTelegraph) {
+            this.slowMoTimer = 0.35;
+            this.timeScale = 0.45;
+            this.hud.pushBanner(`⚡ SON SANİYE KURTARIŞ!`, `${ev.nickname} kalkanı tam zamanında açtı!`, ev.avatar_url, ev.username, "#10b981", 2.6, 4);
+          } else {
+            this.hud.pushBanner(`${ev.nickname} KURTARDI! 🚀`, "Kalkan + Roket aktif!", ev.avatar_url, ev.username, "#10b981", 2.3, 2);
+          }
+          if (this.audio) this.audio.playJetpack();
+          return;
+        }
+        if (eff === "rescue_elevator") {
+          this.climber.activateElevator(22, this.config.tower_height_meters);
+          this.fx.triggerFlash("#00f0ff", 0.2, this.config.photosensitive_safe);
+          this.fx.spawnShockwave(this.climber.x, this.climberScreenY - 35, 190, "#00f0ff");
+          this.hud.pushBanner(`${ev.nickname} ASANSÖR ATTI! 💎`, "+22m Işınlanma!", ev.avatar_url, ev.username, "#00f0ff", 2.4, 3);
+          if (this.audio) this.audio.playElevator();
+          return;
+        }
+        if (eff === "earthquake_boss") {
+          this.fx.addTrauma(0.68);
+          this.fx.triggerFlash("#fbbf24", 0.22, this.config.photosensitive_safe);
+          this.targetZoom = 1.08;
+          if (this.audio) this.audio.playEarthquake();
+          this.hud.pushBanner(`${ev.nickname} DEPREM BAŞLATTI! 🌌`, "Dev boss meteoru geliyor!!", ev.avatar_url, ev.username, "#fbbf24", 2.8, 4);
+        }
+        this.fx.scheduleTelegraph(ev, this.climber, this.config, this.audio);
+      }
+    }
+
+    _step(rawDt) {
+      if (this.paused) return;
+      this.elapsed += rawDt;
+      this.hud.update(rawDt);
+      this._drainQueue(rawDt);
+
+      // Hit-Stop freezes the entire physics + particle simulation for 85ms!
+      if (this.hitStopTimer > 0) {
+        this.hitStopTimer -= rawDt;
+        return;
+      }
+
+      if (this.slowMoTimer > 0) {
+        this.slowMoTimer -= rawDt;
+        if (this.slowMoTimer <= 0) {
+          this.timeScale = 1.0;
+          this.targetZoom = 1.0;
+        }
+      }
+
+      const dt = rawDt * this.timeScale;
+
+      // Combo decay
+      if (this.comboTimer > 0) {
+        this.comboTimer -= rawDt;
+        if (this.comboTimer <= 0) this.comboCount = 0;
+      }
+
+      // Fever decay & Hysteresis state machine
+      if (this.hyperCooldown > 0) this.hyperCooldown = Math.max(0, this.hyperCooldown - rawDt);
+      if (this.feverMode === "HYPER") {
+        this.hyperLockTimer -= rawDt;
+        if (this.hyperLockTimer <= 0) {
+          this.feverMode = "TURBO";
+          this.feverCharge = 55;
+          this.hyperCooldown = 4.0;
+        }
       } else {
-        ctx.fillStyle = "#ff3b7f";
-        ctx.fillRect(-b.r, -b.r, b.r * 2, b.r * 2);
+        this.feverCharge = Math.max(0, this.feverCharge - 4.5 * rawDt);
+        if (this.feverCharge >= 100 && this.hyperCooldown <= 0) {
+          this.feverMode = "HYPER";
+          this.hyperLockTimer = 6.0;
+          this.hud.pushBanner("🔥 HYPER FEVER!", "2.5x Zirve Hızı Aktif!", "", "fever", "#fbbf24", 2.4, 3);
+          if (this.audio) this.audio.playFever();
+        } else if (this.feverCharge >= 35) {
+          this.feverMode = "TURBO";
+        } else if (this.feverCharge < 28) {
+          this.feverMode = "NORMAL";
+        }
       }
-      ctx.restore();
 
-      // Crisp border
-      ctx.beginPath();
-      ctx.arc(0, 0, b.r, 0, Math.PI * 2);
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = b.kind === "earthquake_boss" ? "#fbbf24" : "#ff3b7f";
-      ctx.stroke();
+      const speedMult = this.feverMode === "HYPER" ? 2.45 : this.feverMode === "TURBO" ? 1.55 : 1.0;
 
-      // Tag above boulder
-      const label = b.count > 1 ? `@${b.nickname.slice(0, 10)} x${b.count} ${b.icon}` : b.icon;
-      ctx.font = "800 20px Segoe UI, sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillStyle = "#ffffff";
-      ctx.strokeStyle = "rgba(0,0,0,0.85)";
-      ctx.lineWidth = 4;
-      ctx.strokeText(label, 0, -b.r - 10);
-      ctx.fillText(label, 0, -b.r - 10);
+      // Biome & World updates
+      const biomeState = this.biomes.getBiomeState(this.climber.meters, this.config.theme_override, this.config.tower_height_meters);
+      this.biomes.update(dt, biomeState, this.audio);
+      this.world.update(dt, this.elapsed);
 
-      ctx.restore();
-    }
-  }
+      // Danger zone heartbeat (80%+)
+      const maxM = this.config.tower_height_meters;
+      if (this.climber.meters >= maxM * 0.8 && this.climber.state !== "CELEBRATE") {
+        this.heartbeatAcc += rawDt;
+        if (this.heartbeatAcc >= 0.72) {
+          this.heartbeatAcc = 0;
+          if (this.audio) this.audio.playHeartbeat();
+        }
+      }
 
-  _renderOrbs(ctx) {
-    for (let i = 0; i < this.orbs.length; i++) {
-      const o = this.orbs[i];
-      ctx.save();
-      ctx.translate(o.x, o.y);
-      ctx.beginPath();
-      ctx.arc(0, 0, o.r, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(255, 46, 147, 0.28)";
-      ctx.fill();
-      ctx.strokeStyle = "#ff66b2";
-      ctx.lineWidth = 2.5;
-      ctx.stroke();
-      ctx.font = "22px Segoe UI, sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText("❤️", 0, 1);
-      ctx.restore();
-    }
-  }
+      // Step Climber Rig
+      const prevCelebrate = this.climber.state === "CELEBRATE";
+      this.climber.step(dt, this.config, speedMult, biomeState.windX, this.audio, this.fx, (m, won) => {
+        if (m > this.highestMeters) this.highestMeters = m;
+        const cpInt = this.config.checkpoint_interval;
+        const nextCp = Math.floor(m / cpInt) * cpInt;
+        if (nextCp > this.checkpointMeters && nextCp < maxM) {
+          this.checkpointMeters = nextCp;
+          this.fx.burst(this.climber.x, this.climberScreenY - 30, "#10b981", 26);
+          this.fx.spawnText(this.climber.x, this.climberScreenY - 80, `CHECKPOINT ${nextCp}m! 🔒`, "#10b981", 32);
+          if (this.audio) this.audio.playCheckpoint();
+        }
+        if (won) {
+          this.slowMoTimer = 0.65;
+          this.timeScale = 0.35;
+          this.targetZoom = 1.15;
+          this.fx.triggerFlash("#fbbf24", 0.22, this.config.photosensitive_safe);
+          this.fx.spawnShockwave(this.climber.x, this.climberScreenY - 40, 280, "#fbbf24");
+          this.fx.spawnConfetti(this.towerCenter, 720, 70);
+          if (this.audio) this.audio.playVictory();
+          if (typeof this.onWinCallback === "function") this.onWinCallback();
+        }
+      });
 
-  _renderCommentBlocks(ctx) {
-    for (let i = 0; i < this.commentBlocks.length; i++) {
-      const cb = this.commentBlocks[i];
-      const alpha = Math.min(1, cb.life / 1.0);
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
-      this._roundRect(ctx, cb.x, cb.y, 350, 56, 16, true, false);
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.65)";
-      ctx.lineWidth = 2;
-      ctx.stroke();
+      // Handle Celebrate end -> smooth transition to next tower level
+      if (prevCelebrate && this.climber.state === "CELEBRATE") {
+        if (Math.random() < 0.25) {
+          this.fx.spawnConfetti(this.towerCenter, 700, 3);
+        }
+        if (this.climber.stateTimer <= 0) {
+          this.towerLevel += 1;
+          this.checkpointMeters = 0;
+          this.lastFall = null;
+          this.world.build(maxM, this.config.checkpoint_interval, this.towerLevel, this.worldSeed);
+          this.climber.reset(0, 0);
+          this.camMeters = 0;
+          this.prevCamMeters = 0;
+          this.targetZoom = 1.0;
+          this.hud.pushBanner(`KULE #${this.towerLevel} BAŞLADI!`, "Daha dar platformlar, daha büyük kaos!", "", "lvl", "#00f0ff", 2.4, 3);
+        }
+      }
 
-      const bmp = this.avatars ? this.avatars.get(cb.avatarUrl, cb.seed) : null;
-      this._drawCircleAvatar(ctx, bmp, cb.x + 28, cb.y + 28, 18, "#38bdf8");
+      // Critically damped camera tracking
+      this.prevCamMeters = this.camMeters;
+      const targetCam = this.climber.state === "TUMBLE" ? Math.max(0, this.climber.meters - 2.2) : this.climber.meters;
+      const omega = this.climber.state === "TUMBLE" ? 9.5 : 6.5;
+      const camAcc = omega * omega * (targetCam - this.camMeters) - 2 * omega * this.camVel;
+      this.camVel += camAcc * dt;
+      this.camMeters = clamp(this.camMeters + this.camVel * dt, 0, maxM);
+      this.worldZoom = lerp(this.worldZoom, this.targetZoom, Math.min(1, rawDt * 5));
 
-      ctx.textAlign = "left";
-      ctx.fillStyle = "#38bdf8";
-      ctx.font = "800 17px Segoe UI, sans-serif";
-      ctx.fillText(cb.nickname, cb.x + 54, cb.y + 23);
-
-      ctx.fillStyle = "#f8fafc";
-      ctx.font = "600 18px Segoe UI, sans-serif";
-      ctx.fillText(cb.text, cb.x + 54, cb.y + 45);
-      ctx.restore();
-    }
-  }
-
-  _renderParticles(ctx) {
-    for (let i = 0; i < this.particles.length; i++) {
-      const p = this.particles[i];
-      if (!p.active) continue;
-      ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
-      ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-  }
-
-  _renderFloatingTexts(ctx) {
-    ctx.textAlign = "center";
-    for (let i = 0; i < this.floatingTexts.length; i++) {
-      const f = this.floatingTexts[i];
-      if (!f.active) continue;
-      ctx.globalAlpha = Math.min(1, f.life / 0.5);
-      ctx.font = `900 ${f.size}px Segoe UI, sans-serif`;
-      ctx.strokeStyle = "rgba(0,0,0,0.85)";
-      ctx.lineWidth = 6;
-      ctx.strokeText(f.text, f.x, f.y);
-      ctx.fillStyle = f.color;
-      ctx.fillText(f.text, f.x, f.y);
-    }
-    ctx.globalAlpha = 1;
-  }
-
-  _renderHUD(ctx, pal) {
-    const safeCenter = (this.SAFE.left + this.SAFE.right) * 0.5;
-    const maxM = this.config.tower_height_meters;
-
-    // 1. Top CTA Legend Pill + Tower Level (y: 222..294)
-    ctx.fillStyle = "rgba(9, 13, 28, 0.88)";
-    this._roundRect(ctx, this.SAFE.left, 222, this.SAFE.right - this.SAFE.left, 72, 22, true, false);
-    ctx.strokeStyle = pal.accent;
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
-
-    // Level pill inside left
-    ctx.fillStyle = pal.accent;
-    this._roundRect(ctx, this.SAFE.left + 14, 236, 150, 44, 14, true, false);
-    ctx.fillStyle = "#070913";
-    ctx.font = "900 22px Segoe UI, sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText(`KULE #${this.towerLevel}`, this.SAFE.left + 89, 266);
-
-    // Clear 2-second CTA
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "800 24px Segoe UI, sans-serif";
-    ctx.textAlign = "left";
-    ctx.fillText("🌹 DÜŞÜR   •   🍩 ROKET   •   🌌 DEPREM", this.SAFE.left + 184, 267);
-
-    // 2. Giant Pulsing Meter Counter + Progress Bar (y: 318..456)
-    const isDanger = this.meters >= maxM * 0.8 && this.state !== "CELEBRATE";
-    const pulseScale = isDanger ? 1 + Math.sin(this.elapsed * 10) * 0.045 : 1;
-
-    ctx.save();
-    ctx.translate(safeCenter, 392);
-    ctx.scale(pulseScale, pulseScale);
-    ctx.textAlign = "center";
-    ctx.font = "900 80px Segoe UI, sans-serif";
-    ctx.strokeStyle = "rgba(0,0,0,0.85)";
-    ctx.lineWidth = 10;
-    const mStr = `${Math.floor(this.meters)}m`;
-    ctx.strokeText(mStr, 0, 0);
-    ctx.fillStyle = isDanger ? "#ff3b7f" : "#ffffff";
-    ctx.fillText(mStr, 0, 0);
-
-    if (isDanger) {
-      const leftM = Math.max(1, Math.ceil(maxM - this.meters));
-      ctx.font = "900 24px Segoe UI, sans-serif";
-      ctx.fillStyle = "#fbbf24";
-      ctx.fillText(`⚠️ ZİRVEYE ${leftM}m KALDI!`, 0, 32);
-    } else {
-      ctx.font = "700 21px Segoe UI, sans-serif";
-      ctx.fillStyle = "#94a3b8";
-      ctx.fillText(
-        this.likeBoostTimer > 0 ? "❤️ BEĞENİ HIZI AKTİF! ❤️" : `HEDEF: ${maxM}m  •  REKOR: ${Math.floor(this.highestMeters)}m`,
-        0,
-        30
+      // Step FX + Homing Like Orbs + Boulder collisions using live climber screen Y
+      const liveClimberY = this.climberScreenY - (this.climber.meters - this.camMeters) * this.pxPerMeter + this.climber.yOffset - 36;
+      this.fx.update(
+        rawDt,
+        dt,
+        this.climber,
+        liveClimberY,
+        this.config,
+        this.audio,
+        () => {
+          this.feverCharge = Math.min(100, this.feverCharge + this.config.like_turbo_per_like);
+          this.likeAbsorbStreak = (this.likeAbsorbStreak + 1) % 12;
+          if (this.audio) this.audio.playLike(this.likeAbsorbStreak);
+        },
+        (boulder) => this._handleBoulderHit(boulder)
       );
     }
-    ctx.restore();
 
-    // Progress Bar (y: 438..458)
-    const barW = this.SAFE.right - this.SAFE.left - 80;
-    const barX = this.SAFE.left + 40;
-    const barY = 438;
-    ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
-    this._roundRect(ctx, barX, barY, barW, 20, 10, true, false);
-    const fillW = Math.max(16, (this.meters / maxM) * barW);
-    const barGrad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
-    barGrad.addColorStop(0, pal.accent);
-    barGrad.addColorStop(1, isDanger ? "#ff2e63" : "#fbbf24");
-    ctx.fillStyle = barGrad;
-    this._roundRect(ctx, barX, barY, fillW, 20, 10, true, false);
+    _handleBoulderHit(b) {
+      if (this.climber.state === "CELEBRATE") return;
 
-    // 3. Compact Top-2 Mini-Leaderboard (y: 474..548)
-    this._renderMiniLeader(
-      ctx,
-      this.SAFE.left,
-      474,
-      412,
-      "😈 TOP SABOTAJCI",
-      this.saboteurs[0],
-      "#ff3b7f"
-    );
-    this._renderMiniLeader(
-      ctx,
-      this.SAFE.left + 432,
-      474,
-      418,
-      "🚀 TOP KURTARICI",
-      this.saviors[0],
-      "#10b981"
-    );
+      const isBoss = b.kind === "earthquake_boss";
+      const hasShield = this.climber.state === "JETPACK" || this.climber.state === "ELEVATOR" || this.climber.invulnTimer > 0;
 
-    // 4. Dramatic Impact Banner (y: 566..670)
-    if (this.banner) {
-      const b = this.banner;
-      const fade = Math.min(1, b.timer * 2.5);
+      // Shield protection (unless Boss pierces shield!)
+      if (hasShield && !(isBoss && this.config.boss_pierces_shield)) {
+        this.fx.burst(b.x, b.y, "#fbbf24", 18);
+        this.fx.spawnShockwave(b.x, b.y, 130, "#fbbf24");
+        this.fx.spawnText(b.x, b.y - 30, "KALKAN KIRDI! 🛡️", "#fbbf24", 26);
+        if (this.audio) this.audio.playShieldDeflect();
+        return;
+      }
+
+      // If Ice crystal (sabotage_big), briefly chill movement speed too
+      if (b.kind === "sabotage_big") {
+        this.climber.freezeTimer = Math.max(this.climber.freezeTimer, 1.4);
+      }
+
+      // Combo multiplier + height-scaled sabotage drop
+      this.comboCount += 1;
+      this.comboTimer = this.config.combo_window_sec || 2.5;
+      const comboMult = 1 + Math.min(0.5, 0.08 * (this.comboCount - 1));
+
+      const maxM = this.config.tower_height_meters;
+      const ratio = clamp(this.climber.meters / maxM, 0, 1);
+      const baseDrop = lerp(this.config.base_rose_drop_min, this.config.base_rose_drop_max, ratio);
+      const rawDrop = baseDrop * b.power * comboMult;
+
+      let floorLimit = this.checkpointMeters;
+      if (isBoss && this.checkpointMeters >= this.config.checkpoint_interval) {
+        floorLimit = Math.max(0, this.checkpointMeters - this.config.checkpoint_interval);
+        this.checkpointMeters = floorLimit;
+      }
+
+      const newMeters = Math.max(floorLimit, this.climber.meters - rawDrop);
+      const lost = this.climber.meters - newMeters;
+      if (lost <= 0.1) {
+        this.fx.burst(this.climber.x, this.climberScreenY - 30, "#10b981", 16);
+        const guardTxt = this.checkpointMeters > 0 ? "CHECKPOINT KORUDU! 🔒" : "ZEMİN KORUDU! 🛡️";
+        this.fx.spawnText(this.climber.x, this.climberScreenY - 70, guardTxt, "#10b981", 27);
+        if (this.audio) this.audio.playShieldDeflect();
+        return;
+      }
+
+      // Record Last-Fall Ghost Marker!
+      this.lastFall = {
+        meters: Number(this.climber.meters.toFixed(1)),
+        by_nickname: b.nickname,
+        lost_meters: Number(lost.toFixed(1)),
+      };
+
+      // Track repeat sniper / rivalry callouts & clean stale keys
+      for (const [uid, arr] of this.userHitHistory.entries()) {
+        while (arr.length && this.elapsed - arr[0] > 30) arr.shift();
+        if (arr.length === 0) this.userHitHistory.delete(uid);
+      }
+      const hist = this.userHitHistory.get(b.seed) || [];
+      hist.push(this.elapsed);
+      this.userHitHistory.set(b.seed, hist);
+
+      // Stacking Fix: if already tumbling, extend tumble target & add kick instead of stunlocking!
+      const dir = b.x < this.climber.x ? 1 : -1;
+      if (this.climber.state === "HIT" || this.climber.state === "TUMBLE" || this.climber.state === "STUNNED") {
+        this.climber.addTumbleImpact(newMeters, dir);
+      } else {
+        this.climber.startHit(newMeters, b.power, dir);
+        this.hitStopTimer = isBoss ? 0.1 : 0.075;
+        this.slowMoTimer = 0.25;
+        this.timeScale = 0.45;
+      }
+
+      this.fx.addTrauma(isBoss ? 0.72 : Math.min(0.55, 0.28 + b.power * 0.08));
+      this.fx.triggerChroma(isBoss ? 0.18 : 0.1);
+      this.fx.triggerFlash("#ff2e63", 0.2, this.config.photosensitive_safe);
+      this.fx.spawnShockwave(this.climber.x, this.climberScreenY - 35, isBoss ? 240 : 150, "#ff3b7f");
+      this.fx.burst(this.climber.x, this.climberScreenY - 35, "#ff3b7f", 26);
+      this.fx.spawnText(this.climber.x, this.climberScreenY - 85, `-${lost.toFixed(1)}m 😈`, "#ff3b7f", 38);
+
+      // Priority Callout Banner
+      const countTag = b.count > 1 ? ` (x${b.count})` : "";
+      if (this.lastFall.meters >= maxM * 0.88) {
+        this.hud.pushBanner(`🎯 KESKİN NİŞANCI: ${b.nickname}!`, `Zirveye ramak kala -${lost.toFixed(1)}m düşürdü!`, b.avatarUrl, b.seed, "#fbbf24", 2.7, 4);
+      } else if (hist.length >= 3) {
+        this.hud.pushBanner(`😤 YİNE Mİ SEN ${b.nickname}?!`, `30 saniyede 3. kez vurdu (-${lost.toFixed(1)}m)!`, b.avatarUrl, b.seed, "#ff3b7f", 2.5, 3);
+      } else {
+        this.hud.pushBanner(`${b.nickname}${countTag} DÜŞÜRDÜ! 😈`, `-${lost.toFixed(1)}m aşağı yuvarlandı!`, b.avatarUrl, b.seed, "#ff3b7f", 2.2, 2);
+      }
+
+      if (this.audio) this.audio.playHit(b.kind);
+    }
+
+    render(alpha) {
+      const ctx = this.ctx;
+      const interpCam = lerp(this.prevCamMeters, this.camMeters, alpha);
+      const meterToY = (m) => this.climberScreenY - (m - interpCam) * this.pxPerMeter;
+
+      const biomeState = this.biomes.getBiomeState(interpCam, this.config.theme_override, this.config.tower_height_meters);
+      const isDanger = this.climber.meters >= this.config.tower_height_meters * 0.8 && this.climber.state !== "CELEBRATE";
+
+      // Reset transform with HiDPI & clear BEFORE shake (ZERO edge smearing!)
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      ctx.fillStyle = "#060914";
+      ctx.fillRect(0, 0, this.W, this.H);
+
+      // Apply trauma camera shake + dynamic world zoom to world layers
       ctx.save();
-      ctx.globalAlpha = fade;
-      ctx.fillStyle = "rgba(10, 15, 32, 0.94)";
-      this._roundRect(ctx, this.SAFE.left + 30, 566, this.SAFE.right - this.SAFE.left - 60, 104, 24, true, false);
-      ctx.strokeStyle = b.color;
-      ctx.lineWidth = 4;
-      ctx.stroke();
+      ctx.translate(this.W / 2 + this.fx.shakeX, this.H / 2 + this.fx.shakeY);
+      if (Math.abs(this.fx.shakeRot) > 0.0001) ctx.rotate(this.fx.shakeRot);
+      if (Math.abs(this.worldZoom - 1.0) > 0.001) ctx.scale(this.worldZoom, this.worldZoom);
+      ctx.translate(-this.W / 2, -this.H / 2);
 
-      const bmp = this.avatars ? this.avatars.get(b.avatarUrl, b.seed) : null;
-      this._drawCircleAvatar(ctx, bmp, this.SAFE.left + 94, 618, 36, b.color);
+      // 1. Sky, Biomes, Parallax, Rain, Tower Shaft
+      this.biomes.render(ctx, interpCam, biomeState, this.elapsed, this.config.fx_quality, this.config.tower_height_meters);
 
-      ctx.textAlign = "left";
-      ctx.fillStyle = "#ffffff";
-      ctx.font = "900 28px Segoe UI, sans-serif";
-      ctx.fillText(b.title.slice(0, 30), this.SAFE.left + 148, 610);
-      ctx.fillStyle = b.color;
-      ctx.font = "800 22px Segoe UI, sans-serif";
-      ctx.fillText(b.sub, this.SAFE.left + 148, 646);
-      ctx.restore();
-    }
-
-    // 5. 100m Victory Celebration Modal
-    if (this.state === "CELEBRATE") {
+      // Clip gameplay platforms, climber, and projectiles cleanly below top HUD bar (y >= 488)
       ctx.save();
-      ctx.fillStyle = "rgba(7, 9, 19, 0.86)";
-      this._roundRect(ctx, this.SAFE.left + 40, 680, this.SAFE.right - this.SAFE.left - 80, 360, 32, true, false);
-      ctx.strokeStyle = "#fbbf24";
-      ctx.lineWidth = 5;
-      ctx.stroke();
+      ctx.beginPath();
+      ctx.rect(0, 488, this.W, this.H - 488);
+      ctx.clip();
 
-      ctx.textAlign = "center";
-      ctx.fillStyle = "#fbbf24";
-      ctx.font = "900 46px Segoe UI, sans-serif";
-      ctx.fillText("🏆 ZİRVEYE ULAŞILDI! 🏆", safeCenter, 755);
+      // 2. Discrete Platforms & Checkpoints & Summit Trophy
+      this.world.render(ctx, meterToY, interpCam, this.checkpointMeters, biomeState.accent, biomeState.ledge, this.elapsed);
 
-      ctx.fillStyle = "#ffffff";
-      ctx.font = "700 26px Segoe UI, sans-serif";
-      const mvpSav = this.saviors[0] ? `${this.saviors[0].nickname} (${this.saviors[0].total_coins} jeton)` : "Henüz yok";
-      const mvpSab = this.saboteurs[0] ? `${this.saboteurs[0].nickname} (${this.saboteurs[0].total_coins} jeton)` : "Henüz yok";
-      ctx.fillText(`🚀 MVP Kurtarıcı: ${mvpSav}`, safeCenter, 830);
-      ctx.fillText(`😈 MVP Sabotajcı: ${mvpSab}`, safeCenter, 882);
+      // 3. Climber Procedural IK Rig + Scarf
+      this.climber.render(ctx, alpha, this.elapsed, biomeState.accent, isDanger, biomeState.surface, meterToY, interpCam);
 
-      ctx.fillStyle = "#00f0ff";
-      ctx.font = "800 24px Segoe UI, sans-serif";
-      ctx.fillText(`Kule #${this.towerLevel + 1} birazdan başlıyor (${Math.ceil(this.stateTimer)}sn)...`, safeCenter, 975);
+      // 4. Telegraph Warning Lanes + Boulders + Particles + Shockwaves
+      this.fx.renderTelegraphs(ctx, this.avatars, this.elapsed);
+      this.fx.renderBoulders(ctx, alpha, this.avatars, graphemeTruncate);
+      this.fx.renderEffects(ctx, this.climber.state);
+
       ctx.restore();
+      ctx.restore();
+
+      // Full-screen flash & chromatic split outside shake so edges never tear
+      this.fx.renderFlashAndChroma(ctx);
+
+      // 5. Danger Zone Vignette + Fever Edge Pulse (outside shake so edges stay crisp!)
+      if (isDanger) {
+        const a = 0.1 + Math.abs(Math.sin(this.elapsed * 6)) * 0.18;
+        ctx.strokeStyle = `rgba(255, 35, 90, ${a.toFixed(2)})`;
+        ctx.lineWidth = 30;
+        ctx.strokeRect(15, 15, this.W - 30, this.H - 30);
+      } else if (this.feverMode !== "NORMAL") {
+        const a = 0.08 + Math.abs(Math.sin(this.elapsed * 8)) * 0.12;
+        ctx.strokeStyle = this.feverMode === "HYPER" ? `rgba(251, 191, 36, ${a.toFixed(2)})` : `rgba(236, 72, 153, ${a.toFixed(2)})`;
+        ctx.lineWidth = 22;
+        ctx.strokeRect(11, 11, this.W - 22, this.H - 22);
+      }
+
+      // 6. Compute 45s Tug-of-War Ratio
+      const cutoff = this.elapsed - 45;
+      let sabCoins = 0;
+      let savCoins = 0;
+      for (let i = 0; i < this.tugHistory.length; i++) {
+        const item = this.tugHistory[i];
+        if (item.ts < cutoff) continue;
+        if (item.isSabotage) sabCoins += item.coins;
+        else savCoins += item.coins;
+      }
+      const tugRatio = sabCoins + savCoins > 0 ? sabCoins / (sabCoins + savCoins) : 0.5;
+
+      // 7. Crisp Fixed-Position Safe-Zone HUD
+      this.hud.render(
+        ctx,
+        {
+          meters: this.climber.meters,
+          highestMeters: this.highestMeters,
+          checkpointMeters: this.checkpointMeters,
+          towerLevel: this.towerLevel,
+          config: this.config,
+          biomeState,
+          feverCharge: this.feverCharge,
+          feverMode: this.feverMode,
+          comboCount: this.comboCount,
+          tugRatio,
+          saboteurs: this.saboteurs,
+          saviors: this.saviors,
+          lastFall: this.lastFall,
+          pinnedRival: this.pinnedRival,
+          climberState: this.climber.state,
+          celebrateTimer: this.climber.stateTimer,
+          paused: this.paused,
+          elapsed: this.elapsed,
+        },
+        this.avatars
+      );
     }
   }
 
-  _renderMiniLeader(ctx, x, y, w, title, entry, accent) {
-    ctx.fillStyle = "rgba(10, 15, 32, 0.82)";
-    this._roundRect(ctx, x, y, w, 74, 18, true, false);
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    const bmp = entry && this.avatars ? this.avatars.get(entry.avatar_url, entry.username) : null;
-    this._drawCircleAvatar(ctx, bmp, x + 38, y + 37, 24, accent);
-
-    ctx.textAlign = "left";
-    ctx.fillStyle = accent;
-    ctx.font = "800 16px Segoe UI, sans-serif";
-    ctx.fillText(title, x + 74, y + 27);
-
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "800 21px Segoe UI, sans-serif";
-    const text = entry ? `${entry.nickname.slice(0, 13)} • ${entry.total_coins}🪙` : "İlk sen ol!";
-    ctx.fillText(text, x + 74, y + 55);
-  }
-
-  _renderSafeZoneGuide(ctx) {
-    ctx.save();
-    ctx.fillStyle = "rgba(239, 68, 68, 0.28)";
-    // Top TikTok host bar
-    ctx.fillRect(0, 0, this.W, this.SAFE.top);
-    // Bottom TikTok chat area
-    ctx.fillRect(0, this.SAFE.bottom, this.W, this.H - this.SAFE.bottom);
-    // Right TikTok action buttons
-    ctx.fillRect(this.SAFE.right, this.SAFE.top, this.W - this.SAFE.right, this.SAFE.bottom - this.SAFE.top);
-
-    ctx.strokeStyle = "#ef4444";
-    ctx.lineWidth = 4;
-    ctx.setLineDash([12, 8]);
-    ctx.strokeRect(
-      this.SAFE.left,
-      this.SAFE.top,
-      this.SAFE.right - this.SAFE.left,
-      this.SAFE.bottom - this.SAFE.top
-    );
-    ctx.setLineDash([]);
-
-    ctx.fillStyle = "#fecaca";
-    ctx.font = "900 28px Segoe UI, sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText("TIKTOK ÜST BAR ALANI (BURAYA YAZI KOYMA)", this.W / 2, 115);
-    ctx.fillText("TIKTOK CANLI SOHBET ALANI (ALT %30)", this.W / 2, 1600);
-    ctx.restore();
-  }
-
-  _drawCircleAvatar(ctx, bmp, cx, cy, r, ringColor) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.clip();
-    if (bmp) {
-      ctx.drawImage(bmp, cx - r, cy - r, r * 2, r * 2);
-    } else {
-      ctx.fillStyle = "#1e293b";
-      ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
-    }
-    ctx.restore();
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = ringColor;
-    ctx.stroke();
-  }
-
-  _roundRect(ctx, x, y, w, h, r, fill, stroke) {
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, h, r);
-    if (fill) ctx.fill();
-    if (stroke) ctx.stroke();
-  }
-}
-
-window.SkyClimbEngine = SkyClimbEngine;
+  window.SkyClimbEngine = SkyClimbEngine;
+})();
