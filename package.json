@@ -4,7 +4,8 @@
   "private": true,
   "description": "SkyClimb V4 3D Fall Guys WebGL2 Runner Overlay",
   "scripts": {
-    "build": "esbuild frontend/overlay/src3d/main.js --bundle --format=iife --target=chrome103 --minify --outfile=frontend/overlay/dist/runner3d.bundle.js"
+    "build": "esbuild frontend/overlay/src3d/main.js --bundle --format=iife --target=chrome103 --minify --outfile=frontend/overlay/dist/runner3d.bundle.js",
+    "test": "node --test tests_js/v7_pack.test.mjs tests_js/v6_soak.test.mjs tests_js/impact_logic.test.mjs"
   },
   "dependencies": {
     "three": "0.170.0"

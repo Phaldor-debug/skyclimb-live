@@ -5,10 +5,13 @@ import {
   makeBrushedMetalTexture,
   makeFinishCheckerTexture,
   makeHazardChevronTexture,
+  makePbrSet,
   makeStadiumAsphaltTexture,
   makeStoneTexture,
   makeStripeTexture,
 } from './textures.js';
+import { ObstacleKit, prepMeshGeo, safeMergeParts } from './obstacleKit.js';
+import { WorldScenery } from './worldScenery.js';
 
 export const WORLD_SCALE = 3.2;
 export const TRACK_WIDTH = 16.0;
@@ -33,168 +36,127 @@ export class TrackSystem {
 
     this.asphaltTex = makeStadiumAsphaltTexture();
     this.asphaltTex.repeat.set(1, 2);
+    this.asphaltPbr = makePbrSet({ size: 128, seed: 101, kind: 'asphalt', strength: 2.2 });
+
     this.metalTex = makeBrushedMetalTexture();
     this.stoneTex = makeStoneTexture();
     this.hazardTex = makeHazardChevronTexture();
     this.boostTex = makeBoostPadTexture();
+    this.boostTex.repeat.set(1, 2);
+    this.neonRailTex = makeBoostPadTexture();
+    this.neonRailTex.repeat.set(1, 6);
     this.finishTex = makeFinishCheckerTexture();
-    this.stripeTex = makeStripeTexture('#ffffff', '#ff3b7f');
+    this.stripeTex = makeStripeTexture('#ffffff', '#ef4444');
     this.cpStripeTex = makeStripeTexture('#ffffff', '#10b981');
     this.sharedDepthMat = makeCurvedDepthMaterial();
 
     this.slabMat = curvifyMaterial(
-      new THREE.MeshStandardMaterial({ map: this.asphaltTex, color: '#cbd5e1', roughness: 0.72, metalness: 0.08 }),
-      'v6_slab'
+      new THREE.MeshStandardMaterial({
+        map: this.asphaltTex,
+        normalMap: this.asphaltPbr.normal,
+        roughnessMap: this.asphaltPbr.orm,
+        aoMap: this.asphaltPbr.orm,
+        color: '#e2e8f0',
+        roughness: 0.78,
+        metalness: 0.05,
+      }),
+      'v7_slab'
     );
     this.leftRailMat = curvifyMaterial(
-      new THREE.MeshStandardMaterial({ color: '#fbbf24', roughness: 0.28, metalness: 0.35 }),
-      'v6_rail_l'
+      new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.3, metalness: 0.75 }),
+      'v7_rail_l'
     );
     this.rightRailMat = curvifyMaterial(
-      new THREE.MeshStandardMaterial({ color: '#06b6d4', roughness: 0.28, metalness: 0.35 }),
-      'v6_rail_r'
+      new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.3, metalness: 0.75 }),
+      'v7_rail_r'
     );
-    this.archMat = curvifyMaterial(
-      new THREE.MeshStandardMaterial({ map: this.metalTex, color: '#e2e8f0', roughness: 0.35, metalness: 0.65 }),
-      'v6_arch'
+    this.neonRailMat = curvifyMaterial(
+      new THREE.MeshStandardMaterial({
+        map: this.neonRailTex,
+        color: '#22d3ee',
+        emissive: '#06b6d4',
+        emissiveIntensity: 1.85,
+        roughness: 0.2,
+      }),
+      'v7_neon_rail'
     );
     this.padMat = curvifyMaterial(
       new THREE.MeshStandardMaterial({
         map: this.boostTex,
-        color: '#ffffff',
+        color: '#fef08a',
         emissive: '#f59e0b',
-        emissiveIntensity: 0.65,
+        emissiveIntensity: 1.5,
         roughness: 0.2,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
       }),
-      'v6_pad'
+      'v7_pad'
     );
     this.boostMat = curvifyMaterial(
       new THREE.MeshStandardMaterial({
         map: this.boostTex,
-        color: '#ffffff',
+        color: '#cffafe',
         emissive: '#06b6d4',
-        emissiveIntensity: 0.75,
+        emissiveIntensity: 1.65,
         roughness: 0.18,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
       }),
-      'v6_boost'
-    );
-    this.sweeperMat = curvifyMaterial(
-      new THREE.MeshStandardMaterial({
-        map: this.hazardTex,
-        color: '#ffffff',
-        emissive: '#ef4444',
-        emissiveIntensity: 0.2,
-        roughness: 0.28,
-        metalness: 0.3,
-      }),
-      'v6_sweeper'
-    );
-    this.hammerMat = curvifyMaterial(
-      new THREE.MeshStandardMaterial({
-        map: this.metalTex,
-        color: '#ef4444',
-        emissive: '#ff3b7f',
-        emissiveIntensity: 0.18,
-        roughness: 0.25,
-        metalness: 0.55,
-      }),
-      'v6_hammer'
-    );
-    this.wallMat = curvifyMaterial(
-      new THREE.MeshStandardMaterial({
-        map: this.stripeTex,
-        color: '#ffffff',
-        roughness: 0.35,
-        metalness: 0.2,
-      }),
-      'v6_wall'
-    );
-    this.hurdleMat = curvifyMaterial(
-      new THREE.MeshStandardMaterial({
-        map: this.hazardTex,
-        color: '#ffffff',
-        roughness: 0.3,
-        metalness: 0.25,
-      }),
-      'v6_hurdle'
-    );
-    this.bumperMat = curvifyMaterial(
-      new THREE.MeshPhysicalMaterial({
-        color: '#ec4899',
-        emissive: '#db2777',
-        emissiveIntensity: 0.38,
-        roughness: 0.18,
-        clearcoat: 1.0,
-      }),
-      'v6_bumper'
+      'v7_boost'
     );
     this.goldPlatMat = curvifyMaterial(
       new THREE.MeshStandardMaterial({
         color: '#fbbf24',
         emissive: '#f59e0b',
-        emissiveIntensity: 0.3,
-        roughness: 0.25,
-        metalness: 0.45,
+        emissiveIntensity: 0.75,
+        roughness: 0.22,
+        metalness: 0.65,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
       }),
-      'v6_gold_plat'
+      'v7_gold_plat'
     );
-    this.cloudMat = curvifyMaterial(
-      new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.9, metalness: 0.0 }),
-      'v6_cloud'
-    );
-    this.dangerShadowMat = curvifyMaterial(
-      new THREE.MeshBasicMaterial({ color: '#ef4444', transparent: true, opacity: 0.46, depthWrite: false }),
-      'v6_shadow'
-    );
-    this.gantryLightMat = curvifyMaterial(
-      new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#e0f2fe', emissiveIntensity: 1.4 }),
-      'v6_gantry_light'
-    );
-    this.hubMat = curvifyMaterial(
-      new THREE.MeshStandardMaterial({ color: '#ff3b7f', roughness: 0.25, metalness: 0.35 }),
-      'v6_hub'
-    );
-    this.glassSafeMat = curvifyMaterial(
+    // Identical glossy tempered glass tint for safe & fragile panes (skill + caution, no color spoiler!)
+    this.glassPaneMat = curvifyMaterial(
       new THREE.MeshPhysicalMaterial({
-        color: '#38bdf8',
+        color: '#7dd3fc',
         emissive: '#0284c7',
-        emissiveIntensity: 0.25,
+        emissiveIntensity: 0.24,
         transparent: true,
-        opacity: 0.68,
-        roughness: 0.1,
+        opacity: 0.66,
+        roughness: 0.08,
+        metalness: 0.1,
         clearcoat: 1.0,
       }),
-      'v6_glass_safe'
+      'v7_glass_pane'
     );
-    this.glassFragileMat = curvifyMaterial(
-      new THREE.MeshPhysicalMaterial({
-        color: '#f472b6',
-        emissive: '#db2777',
-        emissiveIntensity: 0.26,
-        transparent: true,
-        opacity: 0.68,
-        roughness: 0.1,
-        clearcoat: 1.0,
-      }),
-      'v6_glass_frag'
+    this.glassBezelMat = curvifyMaterial(
+      new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.25, metalness: 0.85 }),
+      'v7_glass_bezel'
     );
     this.templeMat = curvifyMaterial(
-      new THREE.MeshStandardMaterial({ map: this.stoneTex, roughness: 0.85 }),
-      'v6_temple_p'
+      new THREE.MeshStandardMaterial({ map: this.stoneTex, color: '#d6d3d1', roughness: 0.88 }),
+      'v7_temple_p'
     );
+
+    this.obsKit = new ObstacleKit(scene, {
+      stripeTex: this.stripeTex,
+      hazardTex: this.hazardTex,
+    });
+    this.scenery = new WorldScenery(scene, this.obsKit);
 
     this.courseGroup = new THREE.Group();
     this.scene.add(this.courseGroup);
 
     this.segments = [];
+    this._deckChunks = [];
     this.boulderZones = [];
-    this.sceneryProps = [];
     this.boulders = [];
     this._boulderSpawnAcc = 0;
     this._currentElapsed = 0;
+    this._totalMeters = 450;
 
     this._buildBoulderPool();
-    this._buildSceneryProps();
 
     this.cpGates = [];
     this._buildCheckpointGates();
@@ -218,25 +180,40 @@ export class TrackSystem {
   }
 
   _buildBoulderPool() {
-    const stoneGeo = new THREE.IcosahedronGeometry(1.15, 1);
-    const drumGeo = new THREE.CylinderGeometry(0.95, 0.95, 2.2, 16);
+    const stoneGeo = this.obsKit.buildDisplacedBoulderGeo(1.15, 33);
+    const drumGeo = new THREE.CylinderGeometry(0.95, 0.95, 2.3, 16);
     drumGeo.rotateZ(Math.PI / 2);
+
     const stoneMat = curvifyMaterial(
-      new THREE.MeshStandardMaterial({ map: this.stoneTex, color: '#d6d3d1', roughness: 0.85, metalness: 0.05 }),
-      'v6_boulder_stone'
+      new THREE.MeshStandardMaterial({
+        map: this.stoneTex,
+        normalMap: this.obsKit.stonePbr.normal,
+        roughnessMap: this.obsKit.stonePbr.orm,
+        color: '#d6d3d1',
+        roughness: 0.85,
+        metalness: 0.05,
+      }),
+      'v7_boulder_stone'
     );
     const bossMat = curvifyMaterial(
       new THREE.MeshStandardMaterial({
-        color: '#9333ea',
-        emissive: '#fbbf24',
-        emissiveIntensity: 0.65,
-        roughness: 0.22,
+        map: this.stoneTex,
+        color: '#581c87',
+        emissive: '#f97316',
+        emissiveIntensity: 0.9,
+        roughness: 0.35,
       }),
-      'v6_boulder_boss'
+      'v7_boulder_boss'
     );
     const drumMat = curvifyMaterial(
-      new THREE.MeshStandardMaterial({ map: this.stripeTex, color: '#ffffff', roughness: 0.28, metalness: 0.25 }),
-      'v6_boulder_drum'
+      new THREE.MeshStandardMaterial({
+        map: this.stripeTex,
+        normalMap: this.obsKit.paintedPbr.normal,
+        color: '#ffffff',
+        roughness: 0.32,
+        metalness: 0.4,
+      }),
+      'v7_boulder_drum'
     );
 
     for (let i = 0; i < 24; i++) {
@@ -262,75 +239,32 @@ export class TrackSystem {
     }
   }
 
-  _buildSceneryProps() {
-    const cloudGeo = new THREE.SphereGeometry(1, 10, 8);
-    const trussGeo = new THREE.BoxGeometry(0.55, 11.5, 0.55);
-    const armGeo = new THREE.BoxGeometry(2.6, 0.45, 0.6);
-    const lampGeo = new THREE.BoxGeometry(1.8, 0.35, 0.5);
-
-    for (let i = 0; i < 14; i++) {
-      const grp = new THREE.Group();
-      const side = i % 2 === 0 ? -1 : 1;
-
-      // Stadium Floodlight Pylon along track perimeter
-      const pylon = new THREE.Group();
-      pylon.position.set(side * (TRACK_WIDTH / 2 + 1.8), 0, 0);
-      const col = new THREE.Mesh(trussGeo, this.archMat);
-      col.position.y = 5.4;
-      const arm = new THREE.Mesh(armGeo, this.archMat);
-      arm.position.set(-side * 1.1, 11.0, 0);
-      const lamp = new THREE.Mesh(lampGeo, this.gantryLightMat);
-      lamp.position.set(-side * 1.2, 10.75, 0);
-      pylon.add(col, arm, lamp);
-      grp.add(pylon);
-
-      // Ambient Clouds below track edge
-      const cloud = new THREE.Group();
-      cloud.position.set(-side * (TRACK_WIDTH / 2 + 7.5 + (i % 3) * 2.5), -4.5 - (i % 2) * 2.0, 0);
-      [
-        [0, 0, 0, 2.8],
-        [-1.8, -0.4, 0.6, 2.0],
-        [1.9, -0.3, -0.4, 2.1],
-      ].forEach(([cx, cy, cz, cs]) => {
-        const puff = new THREE.Mesh(cloudGeo, this.cloudMat);
-        puff.position.set(cx, cy, cz);
-        puff.scale.set(cs, cs * 0.62, cs);
-        cloud.add(puff);
-      });
-      grp.add(cloud);
-
-      this._disableFrustumCulling(grp);
-      this.scene.add(grp);
-      this.sceneryProps.push({ grp, phase: i * 1.1 });
-    }
-  }
-
   _buildCheckpointGates() {
-    const pillarGeo = new THREE.CylinderGeometry(0.45, 0.55, 7.0, 12);
-    const barGeo = new THREE.BoxGeometry(TRACK_WIDTH + 1.8, 1.15, 0.7);
+    const pillarGeo = new THREE.CylinderGeometry(0.45, 0.55, 7.6, 12);
+    const barGeo = new THREE.BoxGeometry(TRACK_WIDTH + 2.0, 1.15, 0.8);
+    const pMat = curvifyMaterial(
+      new THREE.MeshStandardMaterial({ map: this.cpStripeTex, color: '#ffffff', roughness: 0.25, metalness: 0.25 }),
+      'v7_cp_shared'
+    );
     for (let i = 0; i < 12; i++) {
       const grp = new THREE.Group();
-      const mat = curvifyMaterial(
-        new THREE.MeshStandardMaterial({ map: this.cpStripeTex, color: '#ffffff', roughness: 0.25 }),
-        'v6_cp'
-      );
-      const pL = new THREE.Mesh(pillarGeo, mat);
-      pL.position.set(-TRACK_WIDTH / 2 - 0.35, 3.5, 0);
-      const pR = new THREE.Mesh(pillarGeo, mat);
-      pR.position.set(TRACK_WIDTH / 2 + 0.35, 3.5, 0);
+      const pL = new THREE.Mesh(pillarGeo, pMat);
+      pL.position.set(-TRACK_WIDTH / 2 - 0.4, 3.8, 0);
+      const pR = new THREE.Mesh(pillarGeo, pMat);
+      pR.position.set(TRACK_WIDTH / 2 + 0.4, 3.8, 0);
       const bar = new THREE.Mesh(
         barGeo,
         curvifyMaterial(
           new THREE.MeshStandardMaterial({
             color: '#10b981',
             emissive: '#10b981',
-            emissiveIntensity: 0.45,
+            emissiveIntensity: 0.65,
             roughness: 0.25,
           }),
-          'v6_cp_bar'
+          'v7_cp_bar'
         )
       );
-      bar.position.set(0, 6.8, 0);
+      bar.position.set(0, 7.4, 0);
       grp.add(pL, pR, bar);
       grp.visible = false;
       this._disableFrustumCulling(grp);
@@ -342,46 +276,54 @@ export class TrackSystem {
   _buildFinishGate() {
     const grp = new THREE.Group();
     const pMat = curvifyMaterial(
-      new THREE.MeshStandardMaterial({ color: '#fbbf24', roughness: 0.2, metalness: 0.55 }),
-      'v6_fin_p'
+      new THREE.MeshStandardMaterial({ color: '#fbbf24', roughness: 0.2, metalness: 0.72 }),
+      'v7_fin_p'
     );
-    const pGeo = new THREE.CylinderGeometry(0.65, 0.85, 10.5, 14);
+    const pGeo = new THREE.CylinderGeometry(0.65, 0.9, 11.2, 14);
     const pL = new THREE.Mesh(pGeo, pMat);
-    pL.position.set(-TRACK_WIDTH / 2 - 0.5, 5.25, 0);
+    pL.position.set(-TRACK_WIDTH / 2 - 0.5, 5.6, 0);
     const pR = new THREE.Mesh(pGeo, pMat);
-    pR.position.set(TRACK_WIDTH / 2 + 0.5, 5.25, 0);
+    pR.position.set(TRACK_WIDTH / 2 + 0.5, 5.6, 0);
 
     const banner = new THREE.Mesh(
-      new THREE.BoxGeometry(TRACK_WIDTH + 2.4, 2.2, 0.8),
-      curvifyMaterial(new THREE.MeshStandardMaterial({ map: this.finishTex, roughness: 0.22 }), 'v6_fin_banner')
+      new THREE.BoxGeometry(TRACK_WIDTH + 2.4, 2.3, 0.9),
+      curvifyMaterial(new THREE.MeshStandardMaterial({ map: this.finishTex, roughness: 0.22 }), 'v7_fin_banner')
     );
-    banner.position.set(0, 9.4, 0);
+    banner.position.set(0, 10.2, 0);
 
-    const crown = new THREE.Group();
-    crown.position.set(0, 12.8, 0);
-    const baseRing = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.75, 1.45, 1.15, 18),
+    // Flush finish-line floor checker strip + laser beam
+    const floorStrip = new THREE.Mesh(
+      new THREE.BoxGeometry(TRACK_WIDTH, 0.02, 1.8),
+      curvifyMaterial(new THREE.MeshStandardMaterial({ map: this.finishTex, roughness: 0.4 }), 'v7_fin_floor')
+    );
+    floorStrip.position.set(0, 0.015, 0);
+
+    const laser = new THREE.Mesh(
+      new THREE.PlaneGeometry(TRACK_WIDTH, 3.6),
       curvifyMaterial(
-        new THREE.MeshStandardMaterial({
+        new THREE.MeshBasicMaterial({
           color: '#fbbf24',
-          emissive: '#f59e0b',
-          emissiveIntensity: 0.55,
-          metalness: 0.65,
-          roughness: 0.18,
+          transparent: true,
+          opacity: 0.22,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
         }),
-        'v6_crown'
+        'v7_fin_laser'
       )
     );
-    crown.add(baseRing);
+    laser.position.set(0, 1.8, 0);
+
+    const crownParts = [prepMeshGeo(new THREE.CylinderGeometry(1.75, 1.45, 1.15, 18), { pos: [0, 0, 0] })];
     const spikeGeo = new THREE.ConeGeometry(0.45, 1.35, 8);
     for (let s = 0; s < 5; s++) {
       const ang = (s * Math.PI * 2) / 5;
-      const sp = new THREE.Mesh(spikeGeo, baseRing.material);
-      sp.position.set(Math.cos(ang) * 1.25, 1.1, Math.sin(ang) * 1.25);
-      crown.add(sp);
+      crownParts.push(prepMeshGeo(spikeGeo, { pos: [Math.cos(ang) * 1.25, 1.1, Math.sin(ang) * 1.25] }));
     }
+    const crown = new THREE.Mesh(safeMergeParts(crownParts), pMat);
+    crown.position.set(0, 13.6, 0);
 
-    grp.add(pL, pR, banner, crown);
+    grp.add(pL, pR, banner, floorStrip, laser, crown);
     this._disableFrustumCulling(grp);
     this.scene.add(grp);
     return { grp, crown };
@@ -396,14 +338,14 @@ export class TrackSystem {
       const grp = new THREE.Group();
       const post = new THREE.Mesh(
         postGeo,
-        curvifyMaterial(new THREE.MeshStandardMaterial({ color: '#ff3b7f', roughness: 0.3 }), 'v6_scar_p')
+        curvifyMaterial(new THREE.MeshStandardMaterial({ color: '#ff3b7f', roughness: 0.3 }), 'v7_scar_p')
       );
       post.position.y = 1.1;
       const frame = new THREE.Mesh(frameGeo, post.material);
       frame.position.y = 2.5;
       const faceMat = curvifyMaterial(
         new THREE.MeshBasicMaterial({ map: this.pfpCache.defaultTexture }),
-        'v6_scar_face'
+        'v7_scar_face'
       );
       const face = new THREE.Mesh(badgeGeo, faceMat);
       face.position.set(0, 2.5, 0.12);
@@ -415,26 +357,40 @@ export class TrackSystem {
     }
   }
 
-  _makeDeckWithRails(grp, lenM, startOffsetM = 0) {
+  _makeDeckWithRails(grp, lenM, startOffsetM = 0, segStartM = 0) {
     const lenU = lenM * WORLD_SCALE;
     const zOffset = -startOffsetM * WORLD_SCALE;
-    const zSegs = Math.max(2, Math.round(lenM * 0.65));
+    const zSegs = Math.max(2, Math.round(lenU / 2.5));
+    this._deckChunks.push({
+      startM: segStartM + startOffsetM,
+      endM: segStartM + startOffsetM + lenM,
+    });
+
     const slab = new THREE.Mesh(new THREE.BoxGeometry(TRACK_WIDTH, 1.1, lenU, 1, 1, zSegs), this.slabMat);
     slab.position.set(0, -0.55, zOffset - lenU * 0.5);
     slab.receiveShadow = true;
     grp.add(slab);
 
-    const railGeo = new THREE.BoxGeometry(0.55, 0.55, lenU, 1, 1, zSegs);
+    // Beveled steel guardrails + glowing scrolling neon top trim
+    const railGeo = new THREE.BoxGeometry(0.62, 0.65, lenU, 1, 1, zSegs);
     const railL = new THREE.Mesh(railGeo, this.leftRailMat);
-    railL.position.set(-TRACK_WIDTH / 2 - 0.28, 0.24, zOffset - lenU * 0.5);
+    railL.position.set(-TRACK_WIDTH / 2 - 0.31, 0.25, zOffset - lenU * 0.5);
     railL.customDepthMaterial = this.sharedDepthMat;
     const railR = new THREE.Mesh(railGeo, this.rightRailMat);
-    railR.position.set(TRACK_WIDTH / 2 + 0.28, 0.24, zOffset - lenU * 0.5);
+    railR.position.set(TRACK_WIDTH / 2 + 0.31, 0.25, zOffset - lenU * 0.5);
     railR.customDepthMaterial = this.sharedDepthMat;
-    grp.add(railL, railR);
+
+    const stripGeo = new THREE.BoxGeometry(0.24, 0.12, lenU, 1, 1, zSegs);
+    const stripL = new THREE.Mesh(stripGeo, this.neonRailMat);
+    stripL.position.set(-TRACK_WIDTH / 2 - 0.31, 0.62, zOffset - lenU * 0.5);
+    const stripR = new THREE.Mesh(stripGeo, this.neonRailMat);
+    stripR.position.set(TRACK_WIDTH / 2 + 0.31, 0.62, zOffset - lenU * 0.5);
+
+    grp.add(railL, railR, stripL, stripR);
   }
 
   buildCourse(seed = 20261126, totalMeters = 450, cpInterval = 90) {
+    this._totalMeters = totalMeters;
     const disposedGeos = new Set();
     this.courseGroup.traverse((obj) => {
       if (obj.isMesh && obj.geometry && !disposedGeos.has(obj.geometry)) {
@@ -446,6 +402,7 @@ export class TrackSystem {
       this.courseGroup.remove(this.courseGroup.children[0]);
     }
     this.segments.length = 0;
+    this._deckChunks.length = 0;
     this.boulderZones.length = 0;
     for (let i = 0; i < this.boulders.length; i++) {
       this.boulders[i].active = false;
@@ -466,7 +423,6 @@ export class TrackSystem {
     let curM = 0;
     let modIdx = 0;
 
-    // 1. Wide Start Stadium Grid (0..10m)
     const startLen = Math.min(10, Math.max(6, Math.round(totalMeters * 0.08)));
     this._addSegment({ startM: 0, endM: startLen, type: 'START' }, rand);
     curM = startLen;
@@ -501,10 +457,15 @@ export class TrackSystem {
       curM = endM;
     }
 
-    // Finish Runway
     this._addSegment({ startM: curM, endM: totalMeters + 14, type: 'FINISH' }, rand);
 
-    // Pre-warm boulders ahead so early pack sees action right away
+    // Place Finish Gate at its TRUE world position (no scale hack!)
+    this.finishGate.grp.position.set(0, 0, -totalMeters * WORLD_SCALE);
+    this.finishGate.grp.scale.setScalar(1.0);
+
+    // Build dense 3D bridge under-structure & 4 biome worlds matching exact deckChunks!
+    this.scenery.buildWorld(this._deckChunks, this.segments, totalMeters);
+
     this.spawnGiftBarrelWave(Math.min(28, totalMeters * 0.35), 2, false);
   }
 
@@ -546,20 +507,16 @@ export class TrackSystem {
 
     const lenM = endM - startM;
     if (type === 'START' || type === 'FINISH' || type === 'SAFE_PAD') {
-      this._makeDeckWithRails(grp, lenM);
+      this._makeDeckWithRails(grp, lenM, 0, startM);
       if (type === 'START') {
-        const startBanner = new THREE.Mesh(
-          new THREE.BoxGeometry(TRACK_WIDTH + 1.0, 0.14, 1.4),
-          this.goldPlatMat
-        );
-        startBanner.position.set(0, 0.04, -(lenM - 1.0) * WORLD_SCALE);
-        grp.add(startBanner);
+        const startLine = new THREE.Mesh(new THREE.BoxGeometry(TRACK_WIDTH, 0.02, 1.4), this.goldPlatMat);
+        startLine.position.set(0, 0.015, -(lenM - 1.0) * WORLD_SCALE);
+        grp.add(startLine);
       }
     } else if (type === 'HURDLE_GATES') {
-      this._makeDeckWithRails(grp, lenM);
+      this._makeDeckWithRails(grp, lenM, 0, startM);
       seg.gateMidM = startM + lenM * 0.55;
       const laneZ = -(lenM * 0.55) * WORLD_SCALE;
-      // 2 solid tall walls ('wall'), 2 low jumpable hurdles ('hurdle'), 1 wide open gap ('open')
       const deckKinds = ['wall', 'wall', 'hurdle', 'hurdle', 'open'];
       for (let i = deckKinds.length - 1; i > 0; i--) {
         const j = Math.floor(rand() * (i + 1));
@@ -572,132 +529,82 @@ export class TrackSystem {
         const kind = deckKinds[li];
         const lx = LANES[li];
         if (kind === 'wall') {
-          const wall = new THREE.Mesh(new THREE.BoxGeometry(2.75, 3.3, 1.0), this.wallMat);
-          wall.position.set(lx, 1.65, laneZ);
-          wall.castShadow = true;
-          wall.customDepthMaterial = this.sharedDepthMat;
-          grp.add(wall);
+          const tram = this.obsKit.buildTramBarrierGroup(2.75, 3.3, 4.4);
+          tram.position.set(lx, 0, laneZ);
+          grp.add(tram);
         } else if (kind === 'hurdle') {
-          const hurdle = new THREE.Mesh(new THREE.BoxGeometry(2.75, 1.05, 0.65), this.hurdleMat);
-          hurdle.position.set(lx, 0.525, laneZ);
-          hurdle.castShadow = true;
-          hurdle.customDepthMaterial = this.sharedDepthMat;
+          const hurdle = this.obsKit.buildTwinHurdleGroup(2.75, 1.05, 4.4);
+          hurdle.position.set(lx, 0, laneZ);
           grp.add(hurdle);
         }
       }
     } else if (type === 'BOOST_CHICANE') {
-      this._makeDeckWithRails(grp, lenM);
+      this._makeDeckWithRails(grp, lenM, 0, startM);
       seg.boostZones = [
         { x: -3.0, halfW: 1.5, mStart: startM + 2.8, mEnd: startM + 6.8 },
         { x: 3.0, halfW: 1.5, mStart: startM + 6.2, mEnd: startM + 10.2 },
       ];
       for (let i = 0; i < seg.boostZones.length; i++) {
         const bz = seg.boostZones[i];
+        // Flush 0.02u decal top so feet never sink!
         const strip = new THREE.Mesh(
-          new THREE.BoxGeometry(2.8, 0.14, (bz.mEnd - bz.mStart) * WORLD_SCALE),
+          new THREE.BoxGeometry(2.8, 0.02, (bz.mEnd - bz.mStart) * WORLD_SCALE),
           this.boostMat
         );
-        strip.position.set(bz.x, 0.08, -(((bz.mStart + bz.mEnd) * 0.5) - startM) * WORLD_SCALE);
+        strip.position.set(bz.x, 0.015, -(((bz.mStart + bz.mEnd) * 0.5) - startM) * WORLD_SCALE);
         grp.add(strip);
       }
       seg.bumpers = [
-        { x: 0.0, m: startM + 4.8, radius: 1.05 },
-        { x: -4.6, m: startM + 8.6, radius: 1.05 },
-        { x: 4.6, m: startM + 8.6, radius: 1.05 },
+        { x: 0.0, m: startM + 4.8, radius: 1.05, hitAt: -99, mesh: null },
+        { x: -4.6, m: startM + 8.6, radius: 1.05, hitAt: -99, mesh: null },
+        { x: 4.6, m: startM + 8.6, radius: 1.05, hitAt: -99, mesh: null },
       ];
-      const bumpGeo = new THREE.CylinderGeometry(1.0, 1.12, 1.6, 16);
-      const capGeo = new THREE.CylinderGeometry(1.22, 1.22, 0.24, 16);
       for (let i = 0; i < seg.bumpers.length; i++) {
         const bp = seg.bumpers[i];
-        const bMesh = new THREE.Mesh(bumpGeo, this.bumperMat);
-        bMesh.position.set(bp.x, 0.8, -(bp.m - startM) * WORLD_SCALE);
-        bMesh.castShadow = true;
-        bMesh.customDepthMaterial = this.sharedDepthMat;
-        const cMesh = new THREE.Mesh(capGeo, this.goldPlatMat);
-        cMesh.position.set(bp.x, 1.62, -(bp.m - startM) * WORLD_SCALE);
-        grp.add(bMesh, cMesh);
+        const bMesh = this.obsKit.buildPopBumper(bp.x, -(bp.m - startM) * WORLD_SCALE);
+        grp.add(bMesh);
+        bp.mesh = bMesh;
       }
     } else if (type === 'SWEEPER') {
-      this._makeDeckWithRails(grp, lenM);
+      this._makeDeckWithRails(grp, lenM, 0, startM);
       seg.sweeperMidM = startM + lenM * 0.52;
       seg.sweeperSpeed = (rand() > 0.5 ? 1 : -1) * (2.25 + rand() * 0.65);
       seg.sweeperPhase = rand() * Math.PI * 2;
       const midZ = -(seg.sweeperMidM - startM) * WORLD_SCALE;
 
       [-3.8, 3.8].forEach((hx) => {
-        const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.78, 1.05, 14), this.hubMat);
-        hub.position.set(hx, 0.52, midZ);
-        grp.add(hub);
-
-        const pivot = new THREE.Group();
-        pivot.position.set(hx, 0.66, midZ);
-        const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 7.1, 12), this.sweeperMat);
-        beam.rotation.z = Math.PI / 2;
-        beam.castShadow = true;
-        beam.customDepthMaterial = this.sharedDepthMat;
-        pivot.add(beam);
-        grp.add(pivot);
+        const pivot = this.obsKit.buildSweeperAssembly(grp, hx, midZ);
         seg.sweeperPivots.push(pivot);
       });
     } else if (type === 'HAMMER') {
-      this._makeDeckWithRails(grp, lenM);
+      this._makeDeckWithRails(grp, lenM, 0, startM);
       seg.hammerMidM = startM + lenM * 0.52;
       seg.hammerSpeed = 2.0 + rand() * 0.5;
       seg.hammerPhase = rand() * Math.PI * 2;
 
       const midZ = -(seg.hammerMidM - startM) * WORLD_SCALE;
-      const pillarGeo = new THREE.BoxGeometry(0.85, 8.2, 0.85);
-      const pL = new THREE.Mesh(pillarGeo, this.archMat);
-      pL.position.set(-TRACK_WIDTH / 2 - 0.2, 4.1, midZ);
-      const pR = new THREE.Mesh(pillarGeo, this.archMat);
-      pR.position.set(TRACK_WIDTH / 2 + 0.2, 4.1, midZ);
-      const topBar = new THREE.Mesh(new THREE.BoxGeometry(TRACK_WIDTH + 1.4, 0.85, 0.9), this.archMat);
-      topBar.position.set(0, 8.2, midZ);
-      grp.add(pL, pR, topBar);
+      this.obsKit.buildHammerGantry(grp, TRACK_WIDTH, midZ);
 
       [-3.5, 3.5].forEach((cx, idx) => {
-        const pivot = new THREE.Group();
-        pivot.position.set(cx, 7.9, midZ);
-        const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 6.4, 8), this.archMat);
-        arm.position.y = -3.2;
-        const head = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 2.2, 14), this.hammerMat);
-        head.rotation.x = Math.PI / 2;
-        head.position.y = -6.5;
-        head.castShadow = true;
-        head.customDepthMaterial = this.sharedDepthMat;
-        pivot.add(arm, head);
-        grp.add(pivot);
-
-        const shadow = new THREE.Mesh(new THREE.CircleGeometry(1.15, 16), this.dangerShadowMat);
-        shadow.rotation.x = -Math.PI / 2;
-        shadow.position.set(cx, 0.06, midZ);
-        grp.add(shadow);
-
+        const { pivot, shadow } = this.obsKit.buildHammerPendulum(grp, cx, midZ);
         seg.hammerPivots.push({ pivot, centerX: cx, dir: idx === 0 ? 1 : -1 });
         seg.hammerShadows.push(shadow);
       });
     } else if (type === 'PISTON_WALL') {
-      this._makeDeckWithRails(grp, lenM);
+      this._makeDeckWithRails(grp, lenM, 0, startM);
       seg.pistons = [
         { m: startM + 4.4, side: -1, phase: rand() * Math.PI * 2, speed: 2.35, mesh: null },
         { m: startM + 8.6, side: 1, phase: rand() * Math.PI * 2 + 1.8, speed: 2.35, mesh: null },
       ];
-      const ramGeo = new THREE.BoxGeometry(5.6, 2.2, 1.8);
       for (let i = 0; i < seg.pistons.length; i++) {
         const ps = seg.pistons[i];
-        const ram = new THREE.Mesh(ramGeo, this.hurdleMat);
-        ram.position.set(ps.side * (TRACK_WIDTH / 2 + 2.8), 1.15, -(ps.m - startM) * WORLD_SCALE);
-        ram.castShadow = true;
-        ram.customDepthMaterial = this.sharedDepthMat;
-        grp.add(ram);
-        ps.mesh = ram;
+        ps.mesh = this.obsKit.buildPistonAssembly(grp, ps.side, -(ps.m - startM) * WORLD_SCALE, TRACK_WIDTH);
       }
     } else if (type === 'GLASS_BRIDGE') {
       const solidLen = 2.6;
       const landingLen = 2.0;
       seg.bridgeStartM = startM + solidLen;
       seg.bridgeEndM = endM - landingLen;
-      // Pick 2 safe tempered columns + 2 fragile columns
       const colsMask = [true, true, false, false];
       for (let i = colsMask.length - 1; i > 0; i--) {
         const j = Math.floor(rand() * (i + 1));
@@ -708,18 +615,28 @@ export class TrackSystem {
       seg.safeCols = colsMask;
       seg.safeSide = colsMask[2] || colsMask[3] ? 1 : -1;
 
-      this._makeDeckWithRails(grp, solidLen, 0);
-      this._makeDeckWithRails(grp, landingLen, lenM - landingLen);
+      this._makeDeckWithRails(grp, solidLen, 0, startM);
+      this._makeDeckWithRails(grp, landingLen, lenM - landingLen, startM);
 
-      const glassLenU = (seg.bridgeEndM - seg.bridgeStartM) * WORLD_SCALE;
-      const glassMidZ = -(solidLen + (seg.bridgeEndM - seg.bridgeStartM) * 0.5) * WORLD_SCALE;
+      const glassLenM = seg.bridgeEndM - seg.bridgeStartM;
+      const glassLenU = glassLenM * WORLD_SCALE;
+      const glassMidZ = -(solidLen + glassLenM * 0.5) * WORLD_SCALE;
+
+      // Support steel I-beam rails between glass columns
+      const beamXs = [-7.2, -3.6, 0, 3.6, 7.2];
+      const supportGeo = new THREE.BoxGeometry(0.28, 0.36, glassLenU);
+      for (let bi = 0; bi < beamXs.length; bi++) {
+        const b = new THREE.Mesh(supportGeo, this.glassBezelMat);
+        b.position.set(beamXs[bi], -0.22, glassMidZ);
+        grp.add(b);
+      }
 
       for (let ci = 0; ci < GLASS_COL_XS.length; ci++) {
         const pane = new THREE.Mesh(
-          new THREE.BoxGeometry(3.25, 0.34, glassLenU - 0.3, 1, 1, 4),
-          colsMask[ci] ? this.glassSafeMat : this.glassFragileMat
+          new THREE.BoxGeometry(3.25, 0.18, glassLenU - 0.35, 1, 1, 4),
+          this.glassPaneMat
         );
-        pane.position.set(GLASS_COL_XS[ci], -0.17, glassMidZ);
+        pane.position.set(GLASS_COL_XS[ci], -0.09, glassMidZ);
         grp.add(pane);
         seg.glassPanes[ci] = pane;
       }
@@ -734,28 +651,39 @@ export class TrackSystem {
       seg.gapStartM = startM + solidLen;
       seg.gapEndM = startM + landOffsetM;
 
-      this._makeDeckWithRails(grp, solidLen, 0);
-      this._makeDeckWithRails(grp, landingLen, landOffsetM);
+      this._makeDeckWithRails(grp, solidLen, 0, startM);
+      this._makeDeckWithRails(grp, landingLen, landOffsetM, startM);
 
-      // Full-width glowing gold/cyan turbo jump pad at take-off lip
-      const pad = new THREE.Mesh(new THREE.BoxGeometry(TRACK_WIDTH - 1.0, 0.28, 2.0 * WORLD_SCALE), this.padMat);
-      pad.position.set(0, 0.14, -(5.4 * WORLD_SCALE));
+      // Flush 0.02u glowing turbo launch pad + chrome lip + side thruster nozzles!
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(TRACK_WIDTH - 1.0, 0.02, 2.0 * WORLD_SCALE), this.padMat);
+      pad.position.set(0, 0.015, -(5.4 * WORLD_SCALE));
       grp.add(pad);
 
-      // High-visibility landing threshold chevron strip on far deck
-      const lip = new THREE.Mesh(new THREE.BoxGeometry(TRACK_WIDTH, 0.26, 0.75), this.goldPlatMat);
-      lip.position.set(0, 0.08, -(landOffsetM * WORLD_SCALE + 0.35));
+      const nozGeo = new THREE.CylinderGeometry(0.32, 0.45, 0.9, 10);
+      const flGeo = new THREE.ConeGeometry(0.38, 1.4, 8, 1, true);
+      [-TRACK_WIDTH * 0.5 - 0.55, TRACK_WIDTH * 0.5 + 0.55].forEach((nx) => {
+        const noz = new THREE.Mesh(nozGeo, this.obsKit.chromeMat);
+        noz.rotation.x = 0.7;
+        noz.position.set(nx, 0.5, -(6.1 * WORLD_SCALE));
+        const fl = new THREE.Mesh(flGeo, this.obsKit.thrusterFlameMat);
+        fl.rotation.x = 0.7 + Math.PI;
+        fl.position.set(nx, -0.35, -(6.1 * WORLD_SCALE) + 0.65);
+        grp.add(noz, fl);
+      });
+
+      const lip = new THREE.Mesh(new THREE.BoxGeometry(TRACK_WIDTH, 0.03, 0.8), this.goldPlatMat);
+      lip.position.set(0, 0.015, -(landOffsetM * WORLD_SCALE + 0.4));
       grp.add(lip);
     } else if (type === 'BOULDER_RUN') {
-      this._makeDeckWithRails(grp, lenM);
+      this._makeDeckWithRails(grp, lenM, 0, startM);
       const midZ = -(lenM * 0.88) * WORLD_SCALE;
-      const pL = new THREE.Mesh(new THREE.BoxGeometry(1.5, 7.6, 1.5), this.templeMat);
-      pL.position.set(-TRACK_WIDTH / 2 - 0.1, 3.8, midZ);
-      const pR = new THREE.Mesh(new THREE.BoxGeometry(1.5, 7.6, 1.5), this.templeMat);
-      pR.position.set(TRACK_WIDTH / 2 + 0.1, 3.8, midZ);
-      const lintel = new THREE.Mesh(new THREE.BoxGeometry(TRACK_WIDTH + 2.4, 1.8, 1.8), this.templeMat);
-      lintel.position.set(0, 8.2, midZ);
-      grp.add(pL, pR, lintel);
+      const templeParts = [
+        prepMeshGeo(new THREE.BoxGeometry(1.7, 8.2, 1.7), { pos: [-TRACK_WIDTH / 2 - 0.1, 4.1, midZ] }),
+        prepMeshGeo(new THREE.BoxGeometry(1.7, 8.2, 1.7), { pos: [TRACK_WIDTH / 2 + 0.1, 4.1, midZ] }),
+        prepMeshGeo(new THREE.BoxGeometry(TRACK_WIDTH + 2.6, 2.0, 2.0), { pos: [0, 8.6, midZ] }),
+      ];
+      const templeArch = new THREE.Mesh(safeMergeParts(templeParts), this.templeMat);
+      grp.add(templeArch);
       this.boulderZones.push(seg);
     }
 
@@ -778,7 +706,7 @@ export class TrackSystem {
 
   getPistonReachX(ps, elapsed) {
     const ext = Math.max(0, Math.sin(elapsed * ps.speed + ps.phase));
-    return ext * 5.2; // extends up to 5.2m inward from edge (8.0 - 5.2 = 2.8)
+    return ext * 5.2;
   }
 
   spawnGiftBarrelWave(aheadBaseMeters, count = 1, isBoss = false) {
@@ -894,20 +822,20 @@ export class TrackSystem {
     seg.shatteredAt[colIdx] = elapsed;
     const pane = seg.glassPanes[colIdx];
     if (pane) pane.visible = false;
+    const fx = GLASS_COL_XS[colIdx] || 0;
+    const fz = -((seg.bridgeStartM + seg.bridgeEndM) * 0.5) * WORLD_SCALE;
+    if (this.obsKit) this.obsKit.spawnGlassShards(fx, fz, 14);
     if (particles) {
-      const fx = GLASS_COL_XS[colIdx] || 0;
-      const fz = -((seg.bridgeStartM + seg.bridgeEndM) * 0.5) * WORLD_SCALE;
-      particles.burst(fx, 0.2, fz, '#f472b6', 22, 8, 18);
+      particles.burst(fx, 0.2, fz, '#7dd3fc', 16, 7, 16);
     }
   }
 
   checkObstacleCollisions(meters, x, y, elapsed = this._currentElapsed) {
-    // 1. Temple Run / Boss rolling boulders
     for (let i = 0; i < this.boulders.length; i++) {
       const b = this.boulders[i];
       if (!b.active) continue;
       if (
-        Math.abs(b.meters - meters) < 0.85 &&
+        Math.abs(b.meters - meters) < (b.isBoss ? 0.5 : 0.38) &&
         Math.abs(b.x - x) < (b.isBoss ? 1.55 : 1.15) &&
         y < (b.isBoss ? 2.4 : 1.75)
       ) {
@@ -923,7 +851,6 @@ export class TrackSystem {
     const seg = this._findSegment(meters);
     if (!seg) return { hit: false };
 
-    // 2. Subway / Temple Gates (walls & jumpable low hurdles)
     if (seg.type === 'HURDLE_GATES' && Math.abs(meters - seg.gateMidM) < 0.72) {
       for (let li = 0; li < LANES.length; li++) {
         const kind = seg.gateKinds[li];
@@ -939,13 +866,13 @@ export class TrackSystem {
       }
     }
 
-    // 3. Bouncy Stadium Bumpers (lateral bounce, light slowdown)
     if (seg.type === 'BOOST_CHICANE') {
       for (let i = 0; i < seg.bumpers.length; i++) {
         const bp = seg.bumpers[i];
         const dm = (meters - bp.m) * WORLD_SCALE;
         const dx = x - bp.x;
         if (dx * dx + dm * dm < (bp.radius + 0.45) * (bp.radius + 0.45) && y < 1.7) {
+          bp.hitAt = elapsed;
           return {
             hit: true,
             kind: 'bumper',
@@ -956,7 +883,6 @@ export class TrackSystem {
       }
     }
 
-    // 4. Twin Rotating Sweepers
     if (seg.type === 'SWEEPER') {
       const dzM = meters - seg.sweeperMidM;
       if (Math.abs(dzM) < 1.35 && y < 0.98) {
@@ -981,7 +907,6 @@ export class TrackSystem {
       }
     }
 
-    // 5. Twin Swinging Hammers
     if (seg.type === 'HAMMER' && Math.abs(meters - seg.hammerMidM) < 0.82 && y < 2.2) {
       for (let hi = 0; hi < 2; hi++) {
         const hx = this.getHammerX(seg, hi, elapsed);
@@ -996,7 +921,6 @@ export class TrackSystem {
       }
     }
 
-    // 6. Extending Side Piston Walls
     if (seg.type === 'PISTON_WALL' && y < 2.2) {
       for (let pi = 0; pi < seg.pistons.length; pi++) {
         const ps = seg.pistons[pi];
@@ -1049,7 +973,6 @@ export class TrackSystem {
           }
         }
         targetLaneX = bestLane;
-        // Jump if currently lined up with a low hurdle close ahead
         const closestLaneIdx = LANES.reduce((best, lx, i) => (Math.abs(lx - currentX) < Math.abs(LANES[best] - currentX) ? i : best), 0);
         if (s.gateKinds[closestLaneIdx] === 'hurdle' && Math.abs(s.gateMidM - (meters + 1.1)) < 1.15 && skill > 0.25) {
           shouldJump = true;
@@ -1098,7 +1021,6 @@ export class TrackSystem {
       examine(seg);
     }
 
-    // Dodge incoming boulders ahead
     for (let i = 0; i < this.boulders.length; i++) {
       const b = this.boulders[i];
       if (!b.active) continue;
@@ -1125,22 +1047,24 @@ export class TrackSystem {
 
   update(meters, checkpointMeters, totalMeters, cpInterval, zoneState, teamMode, scars, elapsed, dt) {
     this._currentElapsed = elapsed;
-    const runnerZ = -meters * WORLD_SCALE;
+
+    // Scroll neon rail & turbo chevron textures forward smoothly
+    if (dt > 0) {
+      this.neonRailTex.offset.y = (this.neonRailTex.offset.y - dt * 1.6) % 1;
+      this.boostTex.offset.y = (this.boostTex.offset.y - dt * 2.2) % 1;
+    }
 
     const { zone, nextZone, blend } = zoneState;
     this.slabMat.color.copy(zone.tileB).lerp(nextZone.tileB, blend);
-    this.archMat.color.copy(zone.arch).lerp(nextZone.arch, blend);
     if (teamMode && teamMode.enabled) {
-      this.leftRailMat.color.set(teamMode.left_color || '#fbbf24');
-      this.rightRailMat.color.set(teamMode.right_color || '#38bdf8');
+      this.neonRailMat.emissive.set(teamMode.left_color || '#fbbf24');
     } else {
-      this.leftRailMat.color.copy(zone.railA).lerp(nextZone.railA, blend);
-      this.rightRailMat.color.copy(zone.railB).lerp(nextZone.railB, blend);
+      this.neonRailMat.emissive.copy(zone.railA).lerp(nextZone.railA, blend);
     }
 
     for (let i = 0; i < this.segments.length; i++) {
       const s = this.segments[i];
-      const visible = s.endM >= meters - 16 && s.startM <= meters + 52;
+      const visible = s.endM >= meters - 16 && s.startM <= meters + 56;
       s.grp.visible = visible;
       if (!visible) continue;
 
@@ -1153,7 +1077,7 @@ export class TrackSystem {
           const item = s.hammerPivots[hi];
           const hx = this.getHammerX(s, hi, elapsed);
           const dx = hx - item.centerX;
-          item.pivot.rotation.z = Math.asin(Math.max(-0.9, Math.min(0.9, dx / 6.4)));
+          item.pivot.rotation.z = Math.asin(Math.max(-0.9, Math.min(0.9, dx / 6.55)));
           if (s.hammerShadows[hi]) s.hammerShadows[hi].position.x = hx;
         }
       } else if (s.type === 'PISTON_WALL') {
@@ -1161,7 +1085,15 @@ export class TrackSystem {
           const ps = s.pistons[pi];
           if (!ps.mesh) continue;
           const reach = this.getPistonReachX(ps, elapsed);
-          ps.mesh.position.x = ps.side * (TRACK_WIDTH * 0.5 + 2.8 - reach);
+          ps.mesh.position.x = ps.side * (TRACK_WIDTH * 0.5 + 0.85 - reach);
+        }
+      } else if (s.type === 'BOOST_CHICANE') {
+        for (let bi = 0; bi < s.bumpers.length; bi++) {
+          const bp = s.bumpers[bi];
+          if (!bp.mesh) continue;
+          const dtHit = elapsed - bp.hitAt;
+          const sc = dtHit >= 0 && dtHit < 0.4 ? 1.0 + 0.18 * Math.exp(-9 * dtHit) : 1.0;
+          bp.mesh.scale.set(sc, 1.0 / sc, sc);
         }
       } else if (s.type === 'GLASS_BRIDGE') {
         for (let ci = 0; ci < s.glassPanes.length; ci++) {
@@ -1190,28 +1122,32 @@ export class TrackSystem {
         if (!b.active) continue;
         b.meters -= b.speedM * dt;
         b.rotX += b.speedM * dt * 3.5;
-        b.grp.position.set(b.x, b.isBoss ? 1.65 : 1.08, -b.meters * WORLD_SCALE);
+        const bg = this.sampleGround(b.meters, b.x, elapsed);
+        if (!bg.hasFloor) {
+          b.dropY = (b.dropY || 0) - 18.0 * dt;
+        } else {
+          b.dropY = 0;
+        }
+        const by = (b.isBoss ? 1.65 : 1.08) + (b.dropY || 0);
+        b.grp.position.set(b.x, by, -b.meters * WORLD_SCALE);
         b.grp.rotation.x = b.rotX;
-        if (b.meters < meters - 14) {
+        if (b.meters < meters - 20 || by < -4.0) {
           b.active = false;
+          b.dropY = 0;
           b.grp.visible = false;
         }
       }
+      if (this.obsKit) this.obsKit.updateShards(dt);
     }
 
-    // Side Stadium Pylons & Ambient Clouds
-    const baseProp = Math.floor(meters / 10);
-    for (let i = 0; i < this.sceneryProps.length; i++) {
-      const idx = baseProp - 2 + i;
-      const slot = ((idx % this.sceneryProps.length) + this.sceneryProps.length) % this.sceneryProps.length;
-      this.sceneryProps[slot].grp.position.z = -idx * 10 * WORLD_SCALE;
+    if (this.scenery) {
+      this.scenery.update(meters, elapsed, zoneState, totalMeters);
     }
 
-    // Checkpoint Gates
     let gateIdx = 0;
     for (let cm = cpInterval; cm < totalMeters && gateIdx < this.cpGates.length; cm += cpInterval) {
       const dist = cm - meters;
-      if (dist > -14 && dist < 56) {
+      if (dist > -22 && dist < 64) {
         const g = this.cpGates[gateIdx++];
         g.grp.visible = true;
         g.grp.position.z = -cm * WORLD_SCALE;
@@ -1224,22 +1160,16 @@ export class TrackSystem {
       this.cpGates[i].grp.visible = false;
     }
 
-    // Finish Gate
-    const remainUnits = Math.max(0, (totalMeters - meters) * WORLD_SCALE);
-    const visUnits = Math.min(remainUnits, 180);
-    this.finishGate.grp.position.z = runnerZ - visUnits;
-    const scaleT = 1.0 - Math.min(1, remainUnits / 200) * 0.45;
-    this.finishGate.grp.scale.setScalar(scaleT);
+    // Finish gate sits at true -totalMeters * WORLD_SCALE (no scale hack)
     this.finishGate.crown.rotation.y = elapsed * 2.1;
-    this.finishGate.crown.position.y = 12.8 + Math.sin(elapsed * 3.0) * 0.45;
+    this.finishGate.crown.position.y = 13.6 + Math.sin(elapsed * 3.0) * 0.45;
 
-    // 3D Wall Scar Totems
     let sCount = 0;
     if (Array.isArray(scars)) {
       for (let i = 0; i < scars.length && sCount < this.scarTotems.length; i++) {
         const sc = scars[i];
         const dist = sc.meters - meters;
-        if (dist < -12 || dist > 50) continue;
+        if (dist < -20 || dist > 55) continue;
         const tot = this.scarTotems[sCount++];
         tot.grp.visible = true;
         const sideSign = sc.side < 0 ? -1 : 1;

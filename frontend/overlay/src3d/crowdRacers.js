@@ -1,6 +1,8 @@
 import * as THREE from 'three';
-import { curvifyMaterial, makeCurvedDepthMaterial } from './curvedWorld.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { bindCurveUniforms, CURVE_APPLY_GLSL, CURVE_UNIFORM_DECL, curvifyMaterial } from './curvedWorld.js';
 import { WORLD_SCALE, TRACK_WIDTH } from './track.js';
+import { buildRacerLOD0Geometry, createRacerRigMaterials, rigUniforms } from './racerRig.js';
 
 export const MAX_RACERS = 200;
 
@@ -16,9 +18,30 @@ const JERSEY_PALETTE = [
   '#38bdf8', '#fbbf24', '#f43f5e', '#10b981', '#a855f7',
   '#fb7185', '#22d3ee', '#f97316', '#84cc16', '#ec4899',
 ];
+const HELMET_ACCENTS = [
+  '#ffffff', '#fde047', '#38bdf8', '#f472b6', '#34d399',
+  '#fb923c', '#c084fc', '#f8fafc', '#22d3ee', '#facc15',
+];
+
+const PACK = {
+  anchorPct: 0.3,
+  catchStart: 3.0,
+  catchFull: 26.0,
+  catchMax: 0.38,
+  dragStart: 9.0,
+  dragFull: 22.0,
+  dragMax: 0.24,
+  graceSec: 4.0,
+  capMult: 2.9,
+};
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+function smoothstep(edge0, edge1, x) {
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
 }
 
 export class CrowdRacerSystem {
@@ -27,15 +50,20 @@ export class CrowdRacerSystem {
     this.pfpCache = pfpCache;
     this.MAX_RACERS = MAX_RACERS;
     this.activeCount = clamp(crowdSize || 100, 20, MAX_RACERS);
+    this.deferSync = false;
 
     this.racers = [];
-    this.sortedIndices = [];
+    this.sortedIndices = new Int32Array(MAX_RACERS);
     this.leaderSlot = 0;
     this.prevLeaderId = '';
     this._projVec = new THREE.Vector3();
     this._dummy = new THREE.Object3D();
     this._colorTmp = new THREE.Color();
-    this._sharedDepthMat = makeCurvedDepthMaterial();
+
+    // Allocation-free spatial bucketing structures (zero GC per frame)
+    this._bucketHead = new Int32Array(600);
+    this._bucketNext = new Int32Array(MAX_RACERS);
+    this._bucketItems = new Int32Array(MAX_RACERS);
 
     this._initInstancedMeshes();
     this._initLeaderCrown();
@@ -44,105 +72,220 @@ export class CrowdRacerSystem {
   }
 
   _initInstancedMeshes() {
-    const torsoGeo = new THREE.CapsuleGeometry(0.36, 0.56, 6, 12);
-    const headGeo = new THREE.SphereGeometry(0.3, 10, 8);
-    const visorGeo = new THREE.BoxGeometry(0.44, 0.16, 0.22);
-    const legGeo = new THREE.CapsuleGeometry(0.12, 0.34, 4, 8);
-    const auraGeo = new THREE.SphereGeometry(0.95, 12, 10);
+    // 1. Primary GPU-skinned articulated athletic runner (LOD0 + custom animated depth shadow)
+    const lod0Geo = buildRacerLOD0Geometry();
+    this._animArray = new Float32Array(MAX_RACERS * 4);
+    this._accentArray = new Float32Array(MAX_RACERS * 3);
+    this._animAttr = new THREE.InstancedBufferAttribute(this._animArray, 4);
+    this._accentAttr = new THREE.InstancedBufferAttribute(this._accentArray, 3);
+    this._animAttr.setUsage(THREE.DynamicDrawUsage);
+    this._accentAttr.setUsage(THREE.DynamicDrawUsage);
+    lod0Geo.setAttribute('iAnim', this._animAttr);
+    lod0Geo.setAttribute('iAccent', this._accentAttr);
 
-    const torsoMat = curvifyMaterial(
-      new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.36, metalness: 0.12 }),
-      'v6_crowd_torso'
-    );
-    const headMat = curvifyMaterial(
-      new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.28, metalness: 0.15 }),
-      'v6_crowd_head'
-    );
-    const visorMat = curvifyMaterial(
-      new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.12, metalness: 0.6 }),
-      'v6_crowd_visor'
-    );
-    const legMat = curvifyMaterial(
-      new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.45, metalness: 0.05 }),
-      'v6_crowd_leg'
-    );
+    const { bodyMat, shadowMat } = createRacerRigMaterials();
+    this.bodyInst = new THREE.InstancedMesh(lod0Geo, bodyMat, MAX_RACERS);
+    this.bodyInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.bodyInst.frustumCulled = false;
+    this.bodyInst.castShadow = true;
+    this.bodyInst.customDepthMaterial = shadowMat;
+    this.bodyInst.count = this.activeCount;
+    this.scene.add(this.bodyInst);
+
+    // 2. Ground contact shadow + real viewer ring decals (hidden over SKY_GAP/void!)
+    const decalGeo = new THREE.PlaneGeometry(1.5, 1.5);
+    decalGeo.rotateX(-Math.PI / 2);
+    this._decalArray = new Float32Array(MAX_RACERS * 2); // x=opacity, y=ringMode (0=shadow,1=cyan,2=gold)
+    this._decalAttr = new THREE.InstancedBufferAttribute(this._decalArray, 2);
+    this._decalAttr.setUsage(THREE.DynamicDrawUsage);
+    decalGeo.setAttribute('iDecal', this._decalAttr);
+    const decalMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      uniforms: {
+        uCurveOrigin: new THREE.Uniform(new THREE.Vector3()),
+      },
+      vertexShader: /* glsl */ `
+        ${CURVE_UNIFORM_DECL}
+        attribute vec2 iDecal;
+        varying vec2 vUv;
+        varying vec2 vDecal;
+        void main() {
+          vUv = uv;
+          vDecal = iDecal;
+          vec3 transformed = position;
+          ${CURVE_APPLY_GLSL}
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying vec2 vUv;
+        varying vec2 vDecal;
+        void main() {
+          float r = length(vUv - 0.5) * 2.0;
+          if (r > 1.0) discard;
+          float shadow = smoothstep(0.95, 0.15, r) * 0.52 * vDecal.x;
+          vec3 col = vec3(0.02, 0.04, 0.08);
+          float alpha = shadow;
+          if (vDecal.y > 0.5) {
+            float ring = smoothstep(0.68, 0.78, r) * smoothstep(0.98, 0.86, r);
+            vec3 rCol = vDecal.y > 1.5 ? vec3(1.0, 0.78, 0.14) : vec3(0.14, 0.85, 0.98);
+            col = mix(col, rCol, ring);
+            alpha = max(alpha, ring * 0.9);
+          }
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    });
+    bindCurveUniforms({ uniforms: decalMat.uniforms });
+    this.contactDecalInst = new THREE.InstancedMesh(decalGeo, decalMat, MAX_RACERS);
+    this.contactDecalInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.contactDecalInst.frustumCulled = false;
+    this.scene.add(this.contactDecalInst);
+
+    // 3. Fresnel Hex Shield Aura (max 40 visible shielded/coin-boosted racers)
+    const auraGeo = new THREE.IcosahedronGeometry(1.18, 1);
     const auraMat = curvifyMaterial(
-      new THREE.MeshBasicMaterial({
-        color: '#ffffff',
+      new THREE.ShaderMaterial({
         transparent: true,
-        opacity: 0.26,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        uniforms: { uTime: rigUniforms.uTime },
+        vertexShader: /* glsl */ `
+          varying vec3 vNormW;
+          varying vec3 vViewW;
+          void main() {
+            vec3 transformed = position;
+            vec3 normLocal = normal;
+            #ifdef USE_INSTANCING
+              normLocal = mat3(instanceMatrix) * normLocal;
+            #endif
+            #include <project_vertex>
+            vNormW = normalize(mat3(modelMatrix) * normLocal);
+            vViewW = normalize(cameraPosition - curveWorld.xyz);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uTime;
+          varying vec3 vNormW;
+          varying vec3 vViewW;
+          void main() {
+            float fres = pow(1.0 - clamp(abs(dot(normalize(vNormW), normalize(vViewW))), 0.0, 1.0), 2.2);
+            float pulse = 0.75 + 0.25 * sin(uTime * 8.0);
+            gl_FragColor = vec4(vec3(0.22, 0.85, 1.0) * pulse, fres * 0.75);
+          }
+        `,
+      }),
+      'v7_shield_aura'
+    );
+    this.auraInst = new THREE.InstancedMesh(auraGeo, auraMat, 40);
+    this.auraInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.auraInst.frustumCulled = false;
+    this.auraInst.count = 0;
+    this.scene.add(this.auraInst);
+
+    // 4. Twin Jetpack Thruster Flames (max 80 = 40 racers x 2 nozzles)
+    const flameGeo = new THREE.ConeGeometry(0.11, 0.65, 8, 1, true);
+    flameGeo.translate(0, -0.32, 0);
+    const flameMat = curvifyMaterial(
+      new THREE.MeshBasicMaterial({
+        color: '#fbbf24',
+        transparent: true,
+        opacity: 0.88,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
         depthWrite: false,
       }),
-      'v6_crowd_aura'
+      'v7_jet_flame'
     );
+    this.jetFlameInst = new THREE.InstancedMesh(flameGeo, flameMat, 80);
+    this.jetFlameInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.jetFlameInst.frustumCulled = false;
+    this.jetFlameInst.count = 0;
+    this.scene.add(this.jetFlameInst);
 
-    this.torsoInst = new THREE.InstancedMesh(torsoGeo, torsoMat, MAX_RACERS);
-    this.headInst = new THREE.InstancedMesh(headGeo, headMat, MAX_RACERS);
-    this.visorInst = new THREE.InstancedMesh(visorGeo, visorMat, MAX_RACERS);
-    this.legLInst = new THREE.InstancedMesh(legGeo, legMat, MAX_RACERS);
-    this.legRInst = new THREE.InstancedMesh(legGeo, legMat, MAX_RACERS);
-    this.auraInst = new THREE.InstancedMesh(auraGeo, auraMat, MAX_RACERS);
+    // 5. Coin Boost Ribbon Trails (max 288 quads)
+    const trailGeo = new THREE.PlaneGeometry(0.45, 0.9);
+    trailGeo.rotateX(-Math.PI / 2);
+    const trailMat = curvifyMaterial(
+      new THREE.MeshBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.42,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+      'v7_coin_trail'
+    );
+    this.trailInst = new THREE.InstancedMesh(trailGeo, trailMat, 288);
+    this.trailInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.trailInst.frustumCulled = false;
+    this.trailInst.count = 0;
+    this.scene.add(this.trailInst);
 
-    const allInst = [
-      this.torsoInst,
-      this.headInst,
-      this.visorInst,
-      this.legLInst,
-      this.legRInst,
-      this.auraInst,
-    ];
-    for (let i = 0; i < allInst.length; i++) {
-      const m = allInst[i];
-      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      m.frustumCulled = false;
-      m.count = this.activeCount;
-      if (i === 0 || i === 1) {
-        m.castShadow = true;
-        m.customDepthMaterial = this._sharedDepthMat;
+    // 6. Hero Wave Capes for Top-3 & VIP coin supporters (max 24)
+    const capeGeo = new THREE.PlaneGeometry(0.62, 0.92, 4, 6);
+    capeGeo.translate(0, -0.46, 0);
+    const capeMat = curvifyMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#fbbf24',
+        roughness: 0.45,
+        side: THREE.DoubleSide,
+      }),
+      'v7_hero_cape',
+      (shader) => {
+        shader.uniforms.uCapeTime = rigUniforms.uTime;
+        shader.vertexShader =
+          `uniform float uCapeTime;\n` +
+          shader.vertexShader.replace(
+            '#include <begin_vertex>',
+            `vec3 transformed = vec3(position);
+             float vRatio = clamp(-position.y / 0.92, 0.0, 1.0);
+             transformed.z += 0.25 + pow(vRatio, 1.35) * (0.42 + 0.16 * sin(uCapeTime * 11.0 + vRatio * 4.0));`
+          );
       }
-      this.scene.add(m);
-    }
+    );
+    this.capeInst = new THREE.InstancedMesh(capeGeo, capeMat, 24);
+    this.capeInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.capeInst.frustumCulled = false;
+    this.capeInst.count = 0;
+    this.scene.add(this.capeInst);
   }
 
   _initLeaderCrown() {
-    const grp = new THREE.Group();
+    // 7. Single merged Golden Crown + Beacon Geometry (1 draw call!)
+    const parts = [];
+    const ring = new THREE.CylinderGeometry(0.5, 0.38, 0.32, 12);
+    ring.translate(0, 0.16, 0);
+    parts.push(ring.toNonIndexed());
+    const spGeo = new THREE.ConeGeometry(0.13, 0.38, 6);
+    for (let s = 0; s < 5; s++) {
+      const a = (s * Math.PI * 2) / 5;
+      const g = spGeo.toNonIndexed();
+      g.translate(Math.cos(a) * 0.35, 0.42, Math.sin(a) * 0.35);
+      parts.push(g);
+    }
+    const mergedGeo = mergeGeometries(parts, false);
+    for (let i = 0; i < parts.length; i++) parts[i].dispose();
+    ring.dispose();
+    spGeo.dispose();
+
     const goldMat = curvifyMaterial(
       new THREE.MeshStandardMaterial({
         color: '#fbbf24',
         emissive: '#f59e0b',
-        emissiveIntensity: 0.75,
-        metalness: 0.75,
-        roughness: 0.18,
+        emissiveIntensity: 0.9,
+        metalness: 0.85,
+        roughness: 0.16,
       }),
-      'v6_leader_crown'
+      'v7_leader_crown'
     );
-    const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.36, 0.28, 12), goldMat);
-    grp.add(ring);
-    const spGeo = new THREE.ConeGeometry(0.12, 0.34, 6);
-    for (let s = 0; s < 5; s++) {
-      const a = (s * Math.PI * 2) / 5;
-      const sp = new THREE.Mesh(spGeo, goldMat);
-      sp.position.set(Math.cos(a) * 0.32, 0.28, Math.sin(a) * 0.32);
-      grp.add(sp);
-    }
-    const beam = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.24, 0.52, 8.0, 10, 1, true),
-      curvifyMaterial(
-        new THREE.MeshBasicMaterial({
-          color: '#fbbf24',
-          transparent: true,
-          opacity: 0.16,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        }),
-        'v6_leader_beam'
-      )
-    );
-    beam.position.y = 4.0;
-    grp.add(beam);
-    grp.frustumCulled = false;
-    this.scene.add(grp);
-    this.leaderCrownGroup = grp;
+    const crown = new THREE.Mesh(mergedGeo, goldMat);
+    crown.frustumCulled = false;
+    this.scene.add(crown);
+    this.leaderCrownGroup = crown;
   }
 
   _initSlots() {
@@ -151,7 +294,8 @@ export class CrowdRacerSystem {
       const tag = i < FIRST_NAMES.length ? '' : `_${TAGS[Math.floor(i / FIRST_NAMES.length) % TAGS.length]}${i}`;
       const nickname = `${fname}${tag}`;
       const color = JERSEY_PALETTE[i % JERSEY_PALETTE.length];
-      const skill = 0.45 + ((i * 37) % 52) / 100; // 0.45..0.96
+      const accent = HELMET_ACCENTS[(i * 3) % HELMET_ACCENTS.length];
+      const skill = 0.48 + ((i * 37) % 50) / 100;
       const speedBias = 0.94 + ((i * 19) % 17) / 100; // 0.94..1.10
       const laneBias = -6.2 + ((i * 7) % 13) * 1.03;
 
@@ -163,15 +307,24 @@ export class CrowdRacerSystem {
         avatarUrl: '',
         isReal: false,
         color,
+        accent,
         skill,
         speedBias,
         laneBias,
         meters: 0,
+        prevMeters: 0,
         laneX: laneBias,
+        prevLaneX: laneBias,
         vx: 0,
         y: 0,
+        prevY: 0,
         vy: 0,
+        hasFloor: true,
         isGrounded: true,
+        gaitPhase: (i * 1.17) % (Math.PI * 2),
+        airPose: 0,
+        draftT: 0,
+        surgeGrace: 0,
         airMinSpeedM: 0,
         tumbleTimer: 0,
         invulnTimer: 0,
@@ -189,34 +342,18 @@ export class CrowdRacerSystem {
         rank: i + 1,
         finishedAt: 0,
         phase: i * 0.77,
+        trail: new Float32Array(24), // 12 pairs of (laneX, meters)
+        trailHead: 0,
+        trailCount: 0,
       });
-      this.sortedIndices.push(i);
-      this._setSlotColors(i, color, '#fde68a', '#38bdf8');
+      this.sortedIndices[i] = i;
     }
-  }
-
-  _setSlotColors(slot, jerseyHex, helmetHex, auraHex) {
-    this._colorTmp.set(jerseyHex);
-    this.torsoInst.setColorAt(slot, this._colorTmp);
-    this._colorTmp.set(helmetHex);
-    this.headInst.setColorAt(slot, this._colorTmp);
-    this._colorTmp.set(auraHex);
-    this.auraInst.setColorAt(slot, this._colorTmp);
-    if (this.torsoInst.instanceColor) this.torsoInst.instanceColor.needsUpdate = true;
-    if (this.headInst.instanceColor) this.headInst.instanceColor.needsUpdate = true;
-    if (this.auraInst.instanceColor) this.auraInst.instanceColor.needsUpdate = true;
   }
 
   setCrowdSize(count) {
     const clamped = clamp(Math.round(count || 100), 20, MAX_RACERS);
     if (clamped === this.activeCount) return;
     this.activeCount = clamped;
-    this.torsoInst.count = clamped;
-    this.headInst.count = clamped;
-    this.visorInst.count = clamped;
-    this.legLInst.count = clamped;
-    this.legRInst.count = clamped;
-    this.auraInst.count = clamped;
   }
 
   resetCourse(baseMeters = 0, maxM = 1000) {
@@ -225,12 +362,19 @@ export class CrowdRacerSystem {
       const row = Math.floor(i / 10);
       const col = i % 10;
       r.meters = Math.min(maxM, Math.max(0.4, baseMeters + 0.6 + (9 - row) * 0.68));
+      r.prevMeters = r.meters;
       r.laneX = clamp(-6.4 + col * 1.42 + ((row % 2) * 0.5 - 0.25), -6.8, 6.8);
+      r.prevLaneX = r.laneX;
       r.laneBias = r.laneX;
       r.vx = 0;
       r.y = 0;
+      r.prevY = 0;
       r.vy = 0;
+      r.hasFloor = true;
       r.isGrounded = true;
+      r.airPose = 0;
+      r.draftT = 0;
+      r.surgeGrace = 0;
       r.airMinSpeedM = 0;
       r.tumbleTimer = 0;
       r.invulnTimer = 0.8;
@@ -246,11 +390,13 @@ export class CrowdRacerSystem {
       r.finishedAt = 0;
       r.prevRank = i + 1;
       r.rank = i + 1;
+      r.trailCount = 0;
+      r.trailHead = 0;
     }
     this.prevLeaderId = '';
     this.leaderSlot = 0;
     this._resort();
-    this.syncInstances(0);
+    this.syncInstances(0, 1.0);
   }
 
   joinOrBoostViewer(ev, totalCoinsSpent = 0, options = {}) {
@@ -266,21 +412,26 @@ export class CrowdRacerSystem {
     const uid = ev.user_id || ev.username || `v_${Date.now()}`;
     const nick = (ev.nickname || ev.username || 'İzleyici').trim();
 
-    let racer = this.racers.slice(0, this.activeCount).find((r) => r.userId === uid);
+    let racer = null;
+    for (let i = 0; i < this.activeCount; i++) {
+      if (this.racers[i].userId === uid) {
+        racer = this.racers[i];
+        break;
+      }
+    }
     let joinedNew = false;
 
     if (!racer) {
-      // Replace a trailing/mid-pack bot first, or lowest-meter bot
       let bestBot = null;
       for (let i = this.activeCount - 1; i >= 0; i--) {
-        const candidate = this.racers[this.sortedIndices[i] ?? i];
+        const candidate = this.racers[this.sortedIndices[i]];
         if (!candidate.isReal) {
           bestBot = candidate;
           break;
         }
       }
       if (!bestBot) {
-        bestBot = this.racers.slice(0, this.activeCount).reduce((a, b) => (a.meters <= b.meters ? a : b));
+        bestBot = this.racers[this.sortedIndices[this.activeCount - 1]];
       }
       racer = bestBot;
       racer.userId = uid;
@@ -288,17 +439,18 @@ export class CrowdRacerSystem {
       racer.nickname = nick;
       racer.avatarUrl = ev.avatar_url || '';
       racer.isReal = true;
-      racer.skill = Math.max(0.84, racer.skill);
-      racer.speedBias = Math.max(1.03, racer.speedBias);
-      // Place joining viewer cleanly near the mid-front pack so they're visible right away!
-      const leaderM = this.racers[this.leaderSlot]?.meters || 10;
-      const packM = Math.max(1.5, leaderM - 6.0 - Math.random() * 6.0);
+      racer.skill = Math.max(0.86, racer.skill);
+      racer.speedBias = Math.max(1.04, racer.speedBias);
+      const anchorM = this.getRankMeters(Math.floor(this.activeCount * PACK.anchorPct));
+      const packM = Math.max(1.5, anchorM - 2.0 + Math.random() * 4.0);
       if (racer.meters < packM) {
         racer.meters = packM;
+        racer.prevMeters = packM;
         racer.progressAnchorM = packM;
         racer.stuckTimer = 0;
       }
-      this._setSlotColors(racer.slot, isGift ? '#fbbf24' : '#22d3ee', '#ffffff', isGift ? '#fbbf24' : '#38bdf8');
+      racer.color = isGift ? '#fbbf24' : '#22d3ee';
+      racer.accent = '#ffffff';
       joinedNew = true;
     } else {
       racer.nickname = nick;
@@ -309,6 +461,7 @@ export class CrowdRacerSystem {
     let tier = 0;
     if (isGift) {
       racer.coinsSpent += giftCoins;
+      racer.surgeGrace = PACK.graceSec;
       if (giftCoins >= 100) {
         tier = 4;
         racer.coinBoostMult = 2.4;
@@ -334,7 +487,8 @@ export class CrowdRacerSystem {
         racer.coinBoostTimer = Math.max(racer.coinBoostTimer, 4.0);
         racer.shieldTimer = Math.max(racer.shieldTimer, 2.5);
       }
-      this._setSlotColors(racer.slot, '#f59e0b', '#fef08a', tier >= 3 ? '#fbbf24' : '#38bdf8');
+      racer.color = '#f59e0b';
+      racer.accent = '#fef08a';
     } else {
       const bonus = ev.type === 'like' ? Math.min(3.5, 1.2 + (ev.count || 1) * 0.12) : 2.2;
       racer.boostTimer = Math.max(racer.boostTimer, bonus);
@@ -342,12 +496,17 @@ export class CrowdRacerSystem {
     }
 
     this._resort();
+    let liveRank = 1;
+    for (let i = 0; i < this.activeCount; i++) {
+      if (this.racers[i].meters > racer.meters) liveRank += 1;
+    }
+    racer.rank = liveRank;
     return {
       accepted: true,
       joinedNew,
       racer,
       prevRank,
-      newRank: racer.rank,
+      newRank: liveRank,
       tier,
       giftCoins,
     };
@@ -370,22 +529,37 @@ export class CrowdRacerSystem {
     return hitCount;
   }
 
+  getRankMeters(rankIdx) {
+    const idx = Math.min(this.activeCount - 1, Math.max(0, rankIdx));
+    const slot = this.sortedIndices[idx] ?? 0;
+    return this.racers[slot] ? this.racers[slot].meters : 0;
+  }
+
   _resort() {
-    this.sortedIndices.length = this.activeCount;
-    for (let i = 0; i < this.activeCount; i++) {
-      this.sortedIndices[i] = i;
-    }
-    this.sortedIndices.sort((ia, ib) => {
-      const a = this.racers[ia];
-      const b = this.racers[ib];
-      if (a.finishedAt > 0 && b.finishedAt > 0 && a.finishedAt !== b.finishedAt) {
-        return a.finishedAt - b.finishedAt;
+    const n = this.activeCount;
+    for (let i = 0; i < n; i++) this.sortedIndices[i] = i;
+    // Fast native slice sort isn't needed; simple insertion/merge or TypedArray? Array.sort on subview or quick insertion:
+    // Because ranks rarely scramble wildly per frame, insertion sort runs in O(N) on almost-sorted array, fallback shell sort:
+    for (let gap = n >> 1; gap > 0; gap >>= 1) {
+      for (let i = gap; i < n; i++) {
+        const temp = this.sortedIndices[i];
+        const rt = this.racers[temp];
+        let j = i;
+        while (j >= gap) {
+          const prev = this.racers[this.sortedIndices[j - gap]];
+          const better =
+            rt.finishedAt > 0 && prev.finishedAt > 0 && rt.finishedAt !== prev.finishedAt
+              ? rt.finishedAt < prev.finishedAt
+              : rt.meters > prev.meters;
+          if (!better) break;
+          this.sortedIndices[j] = this.sortedIndices[j - gap];
+          j -= gap;
+        }
+        this.sortedIndices[j] = temp;
       }
-      return b.meters - a.meters;
-    });
-    for (let rankIdx = 0; rankIdx < this.activeCount; rankIdx++) {
-      const r = this.racers[this.sortedIndices[rankIdx]];
-      r.rank = rankIdx + 1;
+    }
+    for (let rankIdx = 0; rankIdx < n; rankIdx++) {
+      this.racers[this.sortedIndices[rankIdx]].rank = rankIdx + 1;
     }
     this.leaderSlot = this.sortedIndices[0] ?? 0;
   }
@@ -395,47 +569,85 @@ export class CrowdRacerSystem {
     let totalWipeouts = 0;
     let lastWipeoutKind = '';
     const GRAVITY = 36.0;
+    const n = this.activeCount;
 
-    // Lightweight O(N) spatial separation per 4m meter bucket so 100+ racers spread naturally
-    const buckets = new Map();
-    for (let i = 0; i < this.activeCount; i++) {
+    // 1. Zero-allocation spatial bucketing (2m meter bands, insertion-sorted by laneX) + Slipstream
+    const numBuckets = Math.min(this._bucketHead.length, Math.ceil((maxM + 20) * 0.5) + 2);
+    this._bucketHead.fill(-1, 0, numBuckets);
+
+    for (let i = 0; i < n; i++) {
       const r = this.racers[i];
+      r.prevMeters = r.meters;
+      r.prevLaneX = r.laneX;
+      r.prevY = r.y;
       if (r.meters >= maxM) continue;
-      const key = Math.floor(r.meters * 0.5);
-      let arr = buckets.get(key);
-      if (!arr) {
-        arr = [];
-        buckets.set(key, arr);
-      }
-      arr.push(r);
+      const key = clamp(Math.floor(r.meters * 0.5), 0, numBuckets - 1);
+      this._bucketNext[i] = this._bucketHead[key];
+      this._bucketHead[key] = i;
     }
-    for (const arr of buckets.values()) {
-      if (arr.length < 2) continue;
-      for (let i = 0; i < arr.length; i++) {
-        const a = arr[i];
-        const limit = Math.min(arr.length, i + 6);
+
+    for (let b = 0; b < numBuckets; b++) {
+      let cur = this._bucketHead[b];
+      if (cur === -1) continue;
+      let count = 0;
+      while (cur !== -1) {
+        this._bucketItems[count++] = cur;
+        cur = this._bucketNext[cur];
+      }
+      if (count < 2) continue;
+      // Insertion sort bucket items by laneX
+      for (let i = 1; i < count; i++) {
+        const keySlot = this._bucketItems[i];
+        const kx = this.racers[keySlot].laneX;
+        let j = i - 1;
+        while (j >= 0 && this.racers[this._bucketItems[j]].laneX > kx) {
+          this._bucketItems[j + 1] = this._bucketItems[j];
+          j--;
+        }
+        this._bucketItems[j + 1] = keySlot;
+      }
+      for (let i = 0; i < count; i++) {
+        const ia = this._bucketItems[i];
+        const a = this.racers[ia];
+        const limit = Math.min(count, i + 6);
         for (let j = i + 1; j < limit; j++) {
-          const b = arr[j];
-          const dx = a.laneX - b.laneX;
-          if (Math.abs(dx) < 0.85 && Math.abs(a.y - b.y) < 1.1) {
-            const push = (dx >= 0 ? 1 : -1) * (0.9 - Math.abs(dx)) * 3.5 * dt;
-            a.laneX += push;
-            b.laneX -= push;
+          const bRacer = this.racers[this._bucketItems[j]];
+          const dx = bRacer.laneX - a.laneX;
+          if (dx >= 0.95) break;
+          if (Math.abs(a.y - bRacer.y) < 1.2) {
+            const push = (0.95 - dx) * 3.6 * dt;
+            a.laneX -= push;
+            bRacer.laneX += push;
           }
+          // Slipstream draft behind runner right in front
+          const dm = a.meters - bRacer.meters;
+          if (dm > 0.4 && dm < 2.2) bRacer.draftT = 0.25;
+          else if (-dm > 0.4 && -dm < 2.2) a.draftT = 0.25;
         }
       }
     }
 
-    for (let i = 0; i < this.activeCount; i++) {
+    // 2. O(1) Pack Rubber-Banding parameters (computed from previous tick's sorted ranks)
+    const anchorIdx = Math.min(n - 1, Math.floor(n * PACK.anchorPct));
+    const packAnchorM = this.racers[this.sortedIndices[anchorIdx]].meters;
+    const leaderM = this.racers[this.leaderSlot].meters;
+    const release = smoothstep(maxM * 0.845, maxM * 0.89, leaderM); // 380m -> 400m at 450m
+    const dragScale = 1.0 - release;
+    const catchScale = 1.0 - 0.5 * release;
+
+    for (let i = 0; i < n; i++) {
       const r = this.racers[i];
       if (r.tumbleTimer > 0) r.tumbleTimer = Math.max(0, r.tumbleTimer - dt);
       if (r.invulnTimer > 0) r.invulnTimer = Math.max(0, r.invulnTimer - dt);
       if (r.boostTimer > 0) r.boostTimer = Math.max(0, r.boostTimer - dt);
       if (r.shieldTimer > 0) r.shieldTimer = Math.max(0, r.shieldTimer - dt);
       if (r.hoverTimer > 0) r.hoverTimer = Math.max(0, r.hoverTimer - dt);
+      if (r.draftT > 0) r.draftT = Math.max(0, r.draftT - dt);
       if (r.coinBoostTimer > 0) {
         r.coinBoostTimer = Math.max(0, r.coinBoostTimer - dt);
         if (r.coinBoostTimer <= 0) r.coinBoostMult = 1.0;
+      } else if (r.surgeGrace > 0) {
+        r.surgeGrace = Math.max(0, r.surgeGrace - dt);
       }
 
       if (r.meters >= maxM) {
@@ -448,22 +660,52 @@ export class CrowdRacerSystem {
       }
 
       const surge = 0.94 + Math.sin(elapsed * 1.15 + r.phase) * 0.08;
-      const coinBoost = r.coinBoostTimer > 0 ? r.coinBoostMult : 1.0;
-      const padBoost = r.boostTimer > 0 ? 1.55 : 1.0;
-      const hoverBoost = r.hoverTimer > 0 ? 1.25 : 1.0;
-      let effSpeed = baseSpeed * r.speedBias * surge * coinBoost * padBoost * hoverBoost * feverMult;
+      let coinBoost = r.coinBoostTimer > 0 ? r.coinBoostMult : 1.0;
+      let padBoost = r.boostTimer > 0 ? 1.55 : 1.0;
+      let hoverBoost = r.hoverTimer > 0 ? 1.25 : 1.0;
+
+      const gap = packAnchorM - r.meters;
+      let band = 1.0;
+      if (gap > 0) {
+        band += PACK.catchMax * smoothstep(PACK.catchStart, PACK.catchFull, gap) * catchScale;
+      }
+      const isSurging =
+        r.coinBoostTimer > 0 ||
+        r.boostTimer > 0 ||
+        r.hoverTimer > 0 ||
+        (!r.isGrounded && r.airMinSpeedM > 0);
+      if (gap < 0) {
+        const ahead = -gap;
+        const breakawayT = smoothstep(5.5, 11.5, ahead) * (1.0 - release);
+        if (breakawayT > 0.001) {
+          coinBoost = 1.0 + (coinBoost - 1.0) * (1.0 - breakawayT * 0.92);
+          padBoost = 1.0 + (padBoost - 1.0) * (1.0 - breakawayT * 0.85);
+          hoverBoost = 1.0 + (hoverBoost - 1.0) * (1.0 - breakawayT * 0.9);
+        }
+        if (!isSurging) {
+          const graceFactor = r.surgeGrace > 0 ? 1.0 - r.surgeGrace / PACK.graceSec : 1.0;
+          band -= PACK.dragMax * smoothstep(PACK.dragStart, PACK.dragFull, ahead) * dragScale * graceFactor;
+        } else if (ahead > 9.5) {
+          band -= 0.18 * smoothstep(9.5, 14.5, ahead) * dragScale;
+        }
+      }
+      if (r.draftT > 0) band *= 1.05;
+
+      const mult = Math.min(PACK.capMult, band * coinBoost * padBoost * hoverBoost);
+      let effSpeed = baseSpeed * r.speedBias * surge * mult * feverMult;
       if (r.tumbleTimer > 0) effSpeed *= 0.25;
       if (!r.isGrounded && r.airMinSpeedM > 0) {
         effSpeed = Math.max(effSpeed, r.airMinSpeedM);
       }
 
       r.meters = Math.min(maxM, r.meters + effSpeed * dt);
+      r.gaitPhase += Math.PI * 2 * (1.6 + 0.28 * effSpeed) * dt;
       if (r.meters >= maxM && !r.finishedAt) {
         r.finishedAt = elapsed;
         if (!winnerRacer) winnerRacer = r;
       }
 
-      // Stuck Watchdog — impossible to get stuck anywhere on course
+      // Stuck Watchdog
       if (r.meters >= r.progressAnchorM + 1.5) {
         r.progressAnchorM = r.meters;
         r.stuckTimer = 0;
@@ -496,6 +738,7 @@ export class CrowdRacerSystem {
       r.laneX = clamp(r.laneX, -TRACK_WIDTH * 0.5 + 0.7, TRACK_WIDTH * 0.5 - 0.7);
 
       const ground = track.sampleGround(r.meters, r.laneX, elapsed);
+      r.hasFloor = Boolean(ground.hasFloor);
       if (ground.isBoostPad) {
         r.boostTimer = Math.max(r.boostTimer, 1.5);
       }
@@ -532,7 +775,23 @@ export class CrowdRacerSystem {
         }
       }
 
-      // Void Fall Recovery -> guaranteed solid deck respawn!
+      const targetAir = r.isGrounded ? 0 : 1;
+      r.airPose += (targetAir - r.airPose) * (1 - Math.exp(-10 * dt));
+
+      // Ring buffer sample for coin boost trail
+      if (r.coinBoostTimer > 0 || r.hoverTimer > 0) {
+        const lastIdx = ((r.trailHead - 1 + 12) % 12) * 2;
+        if (r.trailCount === 0 || Math.abs(r.meters - r.trail[lastIdx + 1]) >= 0.45) {
+          const pIdx = r.trailHead * 2;
+          r.trail[pIdx] = r.laneX;
+          r.trail[pIdx + 1] = r.meters;
+          r.trailHead = (r.trailHead + 1) % 12;
+          if (r.trailCount < 12) r.trailCount += 1;
+        }
+      } else if (r.trailCount > 0) {
+        r.trailCount = 0;
+      }
+
       if (r.y < -3.5) {
         const safe = track.findSafeRespawn(r.meters);
         r.meters = safe.meters;
@@ -572,8 +831,7 @@ export class CrowdRacerSystem {
       }
     }
 
-    // Update ranking & detect lead change every frame
-    for (let i = 0; i < this.activeCount; i++) {
+    for (let i = 0; i < n; i++) {
       this.racers[i].prevRank = this.racers[i].rank;
     }
     this._resort();
@@ -584,7 +842,9 @@ export class CrowdRacerSystem {
     }
     if (curLeader) this.prevLeaderId = curLeader.userId;
 
-    this.syncInstances(elapsed);
+    if (!this.deferSync) {
+      this.syncInstances(elapsed, 1.0);
+    }
     return {
       leader: curLeader,
       winner: winnerRacer,
@@ -594,74 +854,139 @@ export class CrowdRacerSystem {
     };
   }
 
-  syncInstances(elapsed = 0) {
+  syncInstances(elapsed = 0, alpha = 1.0, camCenterM = null) {
+    rigUniforms.uTime.value = elapsed;
     const dummy = this._dummy;
+    const leader = this.racers[this.leaderSlot];
+    const focusM = camCenterM !== null ? camCenterM : leader ? leader.meters : 0;
+    const minVisM = focusM - 28;
+    const maxVisM = focusM + 48;
+
+    let visN = 0;
+    let decalN = 0;
+    let auraN = 0;
+    let flameN = 0;
+    let trailN = 0;
+    let capeN = 0;
+
     for (let i = 0; i < this.activeCount; i++) {
       const r = this.racers[i];
-      const wz = -r.meters * WORLD_SCALE;
-      const bounce = r.isGrounded ? Math.abs(Math.sin(elapsed * 14 + r.phase)) * 0.14 : 0;
-      const baseY = r.y + bounce;
-      const pitch = r.tumbleTimer > 0 ? r.tumbleTimer * 10 : r.boostTimer > 0 || r.coinBoostTimer > 0 ? -0.18 : 0.08;
-      const roll = r.tumbleTimer > 0 ? Math.sin(r.tumbleTimer * 18) * 0.6 : clamp(r.vx * 0.05, -0.35, 0.35);
+      const interpM = r.prevMeters + (r.meters - r.prevMeters) * alpha;
+      if (interpM < minVisM || interpM > maxVisM) continue;
 
-      // 1. Torso
-      dummy.position.set(r.laneX, baseY + 0.88, wz);
-      dummy.rotation.set(pitch, 0, roll);
-      dummy.scale.setScalar(1);
-      dummy.updateMatrix();
-      this.torsoInst.setMatrixAt(i, dummy.matrix);
+      const interpX = r.prevLaneX + (r.laneX - r.prevLaneX) * alpha;
+      const interpY = r.prevY + (r.y - r.prevY) * alpha;
+      const wz = -interpM * WORLD_SCALE;
+      const tumble = r.tumbleTimer > 0 ? clamp(r.tumbleTimer * 2.0, 0, 1) : 0;
+      const boost = r.coinBoostTimer > 0 ? 1.5 : r.boostTimer > 0 ? 0.85 : 0;
 
-      // 2. Head / Helmet
-      dummy.position.set(r.laneX, baseY + 1.48, wz);
-      dummy.rotation.set(pitch * 0.6, 0, roll * 0.6);
-      dummy.scale.setScalar(1);
+      // 1. Body instance (authored 2.0u -> scaled x1.2 = 2.4u tall)
+      dummy.position.set(interpX, interpY, wz);
+      dummy.rotation.set(r.tumbleTimer > 0 ? r.tumbleTimer * 10 : 0, 0, clamp(r.vx * 0.05, -0.3, 0.3));
+      dummy.scale.setScalar(1.2);
       dummy.updateMatrix();
-      this.headInst.setMatrixAt(i, dummy.matrix);
+      this.bodyInst.setMatrixAt(visN, dummy.matrix);
 
-      // 3. Visor facing forward (-Z)
-      dummy.position.set(r.laneX, baseY + 1.49, wz - 0.22);
-      dummy.rotation.set(pitch * 0.6, 0, roll * 0.6);
-      dummy.scale.setScalar(1);
-      dummy.updateMatrix();
-      this.visorInst.setMatrixAt(i, dummy.matrix);
+      this._colorTmp.set(r.color);
+      this.bodyInst.setColorAt(visN, this._colorTmp);
+      const i3 = visN * 3;
+      this._colorTmp.set(r.accent);
+      this._accentArray[i3] = this._colorTmp.r;
+      this._accentArray[i3 + 1] = this._colorTmp.g;
+      this._accentArray[i3 + 2] = this._colorTmp.b;
 
-      // 4 & 5. Animated Running Stride Legs
-      const stride = r.isGrounded ? Math.sin(elapsed * 15 + r.phase) * 0.58 : 0.38;
-      dummy.position.set(r.laneX - 0.17, baseY + 0.32, wz + Math.sin(stride) * 0.15);
-      dummy.rotation.set(stride, 0, roll * 0.3);
-      dummy.scale.setScalar(1);
-      dummy.updateMatrix();
-      this.legLInst.setMatrixAt(i, dummy.matrix);
+      const i4 = visN * 4;
+      this._animArray[i4] = r.gaitPhase;
+      this._animArray[i4 + 1] = r.airPose;
+      this._animArray[i4 + 2] = boost;
+      this._animArray[i4 + 3] = tumble;
+      visN += 1;
 
-      dummy.position.set(r.laneX + 0.17, baseY + 0.32, wz - Math.sin(stride) * 0.15);
-      dummy.rotation.set(-stride, 0, roll * 0.3);
-      dummy.scale.setScalar(1);
-      dummy.updateMatrix();
-      this.legRInst.setMatrixAt(i, dummy.matrix);
+      // 2. Ground Contact Shadow + Real-Viewer Floor Ring (only over solid deck)
+      if (r.hasFloor && interpY > -1.0) {
+        const sSize = 1.25 / (1.0 + Math.max(0, interpY) * 0.45);
+        dummy.position.set(interpX, 0.02, wz);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(sSize, 1, sSize);
+        dummy.updateMatrix();
+        this.contactDecalInst.setMatrixAt(decalN, dummy.matrix);
+        const d2 = decalN * 2;
+        this._decalArray[d2] = Math.exp(-Math.max(0, interpY) * 0.6);
+        this._decalArray[d2 + 1] = r.isReal ? (r.coinsSpent >= 20 ? 2.0 : 1.0) : 0.0;
+        decalN += 1;
+      }
 
-      // 6. Shield / Coin Boost Aura Bubble
-      const hasAura = r.shieldTimer > 0 || r.coinBoostTimer > 0;
-      dummy.position.set(r.laneX, baseY + 0.95, wz);
-      dummy.rotation.set(0, elapsed * 2.0, 0);
-      dummy.scale.setScalar(hasAura ? 1.05 : 0.0001);
-      dummy.updateMatrix();
-      this.auraInst.setMatrixAt(i, dummy.matrix);
+      // 3. Fresnel Shield Aura
+      if ((r.shieldTimer > 0 || r.coinBoostTimer > 0) && auraN < 40) {
+        dummy.position.set(interpX, interpY + 1.25, wz);
+        dummy.rotation.set(0, elapsed * 2.5, 0);
+        dummy.scale.setScalar(1.1);
+        dummy.updateMatrix();
+        this.auraInst.setMatrixAt(auraN++, dummy.matrix);
+      }
+
+      // 4. Dual Jetpack Thruster Flames
+      if ((r.coinBoostTimer > 0 || r.hoverTimer > 0 || r.boostTimer > 0) && flameN + 1 < 80) {
+        const fScale = (0.7 + 0.35 * Math.sin(elapsed * 38 + i)) * (r.coinBoostTimer > 0 ? 1.25 : 0.75);
+        for (let s = -1; s <= 1; s += 2) {
+          dummy.position.set(interpX + s * 0.1, interpY + 1.22, wz + 0.32);
+          dummy.rotation.set(0.55, 0, 0);
+          dummy.scale.set(1, fScale, 1);
+          dummy.updateMatrix();
+          this.jetFlameInst.setMatrixAt(flameN++, dummy.matrix);
+        }
+      }
+
+      // 5. Coin Trail Quads
+      if (r.trailCount > 1 && trailN < 280) {
+        for (let t = 0; t < r.trailCount && trailN < 288; t++) {
+          const idx = ((r.trailHead - 1 - t + 12) % 12) * 2;
+          const fade = 1 - t / r.trailCount;
+          dummy.position.set(r.trail[idx], 0.04, -r.trail[idx + 1] * WORLD_SCALE);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(fade, 1, fade);
+          dummy.updateMatrix();
+          this.trailInst.setMatrixAt(trailN++, dummy.matrix);
+        }
+      }
+
+      // 6. Hero Cape for Top-3 or VIP coin supporters
+      if ((r.rank <= 3 || r.coinsSpent >= 20) && capeN < 24) {
+        dummy.position.set(interpX, interpY + 1.78, wz + 0.24);
+        dummy.rotation.set(0.18, 0, 0);
+        dummy.scale.setScalar(1.1);
+        dummy.updateMatrix();
+        this.capeInst.setMatrixAt(capeN++, dummy.matrix);
+      }
     }
 
-    this.torsoInst.instanceMatrix.needsUpdate = true;
-    this.headInst.instanceMatrix.needsUpdate = true;
-    this.visorInst.instanceMatrix.needsUpdate = true;
-    this.legLInst.instanceMatrix.needsUpdate = true;
-    this.legRInst.instanceMatrix.needsUpdate = true;
+    this.bodyInst.count = visN;
+    this.bodyInst.instanceMatrix.needsUpdate = true;
+    if (this.bodyInst.instanceColor) this.bodyInst.instanceColor.needsUpdate = true;
+    this._animAttr.needsUpdate = true;
+    this._accentAttr.needsUpdate = true;
+
+    this.contactDecalInst.count = decalN;
+    this.contactDecalInst.instanceMatrix.needsUpdate = true;
+    this._decalAttr.needsUpdate = true;
+
+    this.auraInst.count = auraN;
     this.auraInst.instanceMatrix.needsUpdate = true;
 
-    const leader = this.racers[this.leaderSlot];
+    this.jetFlameInst.count = flameN;
+    this.jetFlameInst.instanceMatrix.needsUpdate = true;
+
+    this.trailInst.count = trailN;
+    this.trailInst.instanceMatrix.needsUpdate = true;
+
+    this.capeInst.count = capeN;
+    this.capeInst.instanceMatrix.needsUpdate = true;
+
     if (leader && this.leaderCrownGroup) {
-      this.leaderCrownGroup.position.set(
-        leader.laneX,
-        leader.y + 2.25 + Math.sin(elapsed * 5.0) * 0.12,
-        -leader.meters * WORLD_SCALE
-      );
+      const lm = leader.prevMeters + (leader.meters - leader.prevMeters) * alpha;
+      const lx = leader.prevLaneX + (leader.laneX - leader.prevLaneX) * alpha;
+      const ly = leader.prevY + (leader.y - leader.prevY) * alpha;
+      this.leaderCrownGroup.position.set(lx, ly + 2.75 + Math.sin(elapsed * 5.0) * 0.12, -lm * WORLD_SCALE);
       this.leaderCrownGroup.rotation.y = elapsed * 2.6;
     }
   }
@@ -692,20 +1017,18 @@ export class CrowdRacerSystem {
     return out;
   }
 
-  getProjectedBadges(camera, W, H, maxBadges = 6) {
+  getProjectedBadges(camera, W, H, maxBadges = 8, occupiedRects = null) {
     const out = [];
     const seenIds = new Set();
     const candidates = [];
-    for (let i = 0; i < Math.min(5, this.activeCount); i++) {
-      const r = this.racers[this.sortedIndices[i]];
-      if (!seenIds.has(r.userId)) {
-        seenIds.add(r.userId);
-        candidates.push(r);
-      }
+    const leader = this.racers[this.leaderSlot];
+    if (leader) {
+      seenIds.add(leader.userId);
+      candidates.push(leader);
     }
-    for (let i = 0; i < this.activeCount && candidates.length < maxBadges + 4; i++) {
+    for (let i = 0; i < this.activeCount && candidates.length < maxBadges + 6; i++) {
       const r = this.racers[this.sortedIndices[i]];
-      if (r.isReal && !seenIds.has(r.userId)) {
+      if ((r.coinBoostTimer > 0 || r.isReal || i < 5) && !seenIds.has(r.userId)) {
         seenIds.add(r.userId);
         candidates.push(r);
       }
@@ -713,18 +1036,32 @@ export class CrowdRacerSystem {
 
     for (let i = 0; i < candidates.length && out.length < maxBadges; i++) {
       const r = candidates[i];
-      this._projVec.set(r.laneX, r.y + 2.15, -r.meters * WORLD_SCALE);
+      this._projVec.set(r.laneX, r.y + 2.85, -r.meters * WORLD_SCALE);
       this._projVec.project(camera);
       if (this._projVec.z >= 1 || this._projVec.z < -1) continue;
       const sx = (this._projVec.x * 0.5 + 0.5) * W;
       const sy = (-this._projVec.y * 0.5 + 0.5) * H;
-      if (sx < 85 || sx > 855 || sy < 490 || sy > 1220) continue;
-      if (sx > 620 && sy < 710) continue; // Keep clear of Top-10 leaderboard
-      if (sx < 530 && sy > 1155) continue; // Keep clear of chat toast & commentator bar
-      // Avoid vertical badge collisions
-      const overlaps = out.some((p) => Math.abs(p.sx - sx) < 95 && Math.abs(p.sy - sy) < 28);
+      if (sx < 105 || sx > 820 || sy < 290 || sy > 1250) continue;
+
+      let blocked = false;
+      if (Array.isArray(occupiedRects)) {
+        for (let ri = 0; ri < occupiedRects.length; ri++) {
+          const rc = occupiedRects[ri];
+          if (sx + 58 > rc.x && sx - 58 < rc.x + rc.w && sy + 18 > rc.y && sy - 18 < rc.y + rc.h) {
+            blocked = true;
+            break;
+          }
+        }
+      }
+      if (blocked) continue;
+
+      const overlaps = out.some((p) => Math.abs(p.sx - sx) < 112 && Math.abs(p.sy - sy) < 34);
       if (overlaps) continue;
+
       out.push({
+        userId: r.userId,
+        username: r.username,
+        avatarUrl: r.avatarUrl,
         name: r.nickname,
         rank: r.rank,
         sx,

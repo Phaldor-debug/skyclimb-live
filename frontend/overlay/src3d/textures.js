@@ -202,6 +202,128 @@ export function makeStripeTexture(colorA = '#ffffff', colorB = '#ff3b7f') {
   return tex;
 }
 
+function hash2i(ix, iy, seed) {
+  let n = Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(seed, 1442695041);
+  n = (n ^ (n >>> 13)) | 0;
+  n = Math.imul(n, 1274126177) >>> 0;
+  return (n & 0xffff) / 65535;
+}
+
+function tileableNoise(u, v, freq, seed) {
+  const x = u * freq;
+  const y = v * freq;
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+  const ix0 = ((ix % freq) + freq) % freq;
+  const iy0 = ((iy % freq) + freq) % freq;
+  const ix1 = (ix0 + 1) % freq;
+  const iy1 = (iy0 + 1) % freq;
+  const a = hash2i(ix0, iy0, seed);
+  const b = hash2i(ix1, iy0, seed);
+  const c = hash2i(ix0, iy1, seed);
+  const d = hash2i(ix1, iy1, seed);
+  return (a * (1 - sx) + b * sx) * (1 - sy) + (c * (1 - sx) + d * sx) * sy;
+}
+
+/**
+ * Generates DOM-free tileable Normal + packed ORM (R=AO, G=Roughness, B=Metalness) DataTextures.
+ * Compatible cleanly with both WebGL2 and headless Node soak tests.
+ */
+export function makePbrSet({ size = 128, seed = 101, kind = 'asphalt', strength = 2.0 } = {}) {
+  const n = size * size;
+  const hGrid = new Float32Array(n);
+  const ormBuf = new Uint8Array(n * 4);
+  const normBuf = new Uint8Array(n * 4);
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      let h = 0.5;
+      let rough = 0.72;
+      let metal = 0.05;
+
+      if (kind === 'asphalt') {
+        const g1 = tileableNoise(u, v, 16, seed);
+        const g2 = tileableNoise(u, v, 48, seed + 19);
+        const seam = Math.abs(v - 0.5) < 0.015 ? -0.35 : 0;
+        h = Math.max(0, Math.min(1, 0.55 * g1 + 0.45 * g2 + seam));
+        const inLaneGlow = Math.abs((u * 5) % 1 - 0.5) < 0.08;
+        rough = inLaneGlow ? 0.52 : 0.76 - h * 0.14;
+        metal = 0.04;
+      } else if (kind === 'steel') {
+        const streak = tileableNoise(u * 0.25, v, 32, seed);
+        const edge = u < 0.04 || u > 0.96 || v < 0.04 || v > 0.96 ? -0.25 : 0;
+        h = Math.max(0, Math.min(1, 0.6 + (streak - 0.5) * 0.35 + edge));
+        rough = 0.28 + (1 - streak) * 0.14;
+        metal = 0.92;
+      } else if (kind === 'painted') {
+        const wav = tileableNoise(u, v, 10, seed);
+        const chip = wav > 0.78 ? 1.0 : 0.0;
+        h = 0.5 + (wav - 0.5) * 0.25;
+        rough = chip ? 0.25 : 0.42;
+        metal = chip ? 0.9 : 0.25;
+      } else if (kind === 'rubber') {
+        const rib = 0.5 + 0.5 * Math.sin(u * Math.PI * 16);
+        h = 0.35 + rib * 0.45;
+        rough = 0.84;
+        metal = 0.02;
+      } else if (kind === 'sandstone') {
+        const s1 = tileableNoise(u, v, 8, seed);
+        const s2 = tileableNoise(u, v, 24, seed + 37);
+        const crack = Math.abs(s1 - 0.5) < 0.04 ? -0.35 : 0;
+        h = Math.max(0, Math.min(1, 0.6 * s1 + 0.4 * s2 + crack));
+        rough = 0.9;
+        metal = 0.0;
+      }
+
+      const idx = y * size + x;
+      hGrid[idx] = h;
+      const ao = Math.round(Math.max(110, Math.min(255, (0.65 + 0.35 * h) * 255)));
+      const p4 = idx * 4;
+      ormBuf[p4] = ao;
+      ormBuf[p4 + 1] = Math.round(Math.max(0, Math.min(1, rough)) * 255);
+      ormBuf[p4 + 2] = Math.round(Math.max(0, Math.min(1, metal)) * 255);
+      ormBuf[p4 + 3] = 255;
+    }
+  }
+
+  for (let y = 0; y < size; y++) {
+    const ym = (y - 1 + size) % size;
+    const yp = (y + 1) % size;
+    for (let x = 0; x < size; x++) {
+      const xm = (x - 1 + size) % size;
+      const xp = (x + 1) % size;
+      const dx = (hGrid[y * size + xp] - hGrid[y * size + xm]) * strength;
+      const dy = (hGrid[yp * size + x] - hGrid[ym * size + x]) * strength;
+      const invLen = 1 / Math.sqrt(dx * dx + dy * dy + 1);
+      const p4 = (y * size + x) * 4;
+      normBuf[p4] = Math.round((-dx * invLen * 0.5 + 0.5) * 255);
+      normBuf[p4 + 1] = Math.round((-dy * invLen * 0.5 + 0.5) * 255);
+      normBuf[p4 + 2] = Math.round((invLen * 0.5 + 0.5) * 255);
+      normBuf[p4 + 3] = 255;
+    }
+  }
+
+  const normal = new THREE.DataTexture(normBuf, size, size, THREE.RGBAFormat);
+  const orm = new THREE.DataTexture(ormBuf, size, size, THREE.RGBAFormat);
+  for (let i = 0; i < 2; i++) {
+    const t = i === 0 ? normal : orm;
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.generateMipmaps = true;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.magFilter = THREE.LinearFilter;
+    t.colorSpace = THREE.NoColorSpace;
+    t.needsUpdate = true;
+  }
+  return { normal, orm };
+}
+
 export class PfpTextureCache {
   constructor(maxSlots = 64) {
     this.maxSlots = maxSlots;
