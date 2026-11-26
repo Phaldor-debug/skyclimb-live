@@ -2,8 +2,8 @@ import * as THREE from 'three';
 
 export const curveUniforms = {
   uCurveOrigin: { value: new THREE.Vector3(0, 0, 0) },
-  uCurveAmount: { value: 0.0019 },
-  uCurveBend: { value: 0.00045 },
+  uCurveAmount: { value: 0.00085 },
+  uCurveBend: { value: 0.00022 },
 };
 
 const VERTEX_HEAD = /* glsl */ `

@@ -1,36 +1,163 @@
 import * as THREE from 'three';
 
 export function makeCheckeredTrackTexture() {
+  return makeStadiumAsphaltTexture();
+}
+
+export function makeStadiumAsphaltTexture() {
   const c = document.createElement('canvas');
   c.width = 512;
   c.height = 512;
   const ctx = c.getContext('2d');
 
-  // Crisp glossy Fall Guys alternating tile squares with strong contrast
-  const cols = 4;
-  const rows = 4;
-  const cw = 512 / cols;
-  const ch = 512 / rows;
-  for (let r = 0; r < rows; r++) {
-    for (let k = 0; k < cols; k++) {
-      const even = (r + k) % 2 === 0;
-      ctx.fillStyle = even ? '#ffffff' : '#64748b';
-      ctx.fillRect(k * cw, r * ch, cw, ch);
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.22)';
-      ctx.lineWidth = 4;
-      ctx.strokeRect(k * cw + 2, r * ch + 2, cw - 4, ch - 4);
+  // Semi-realistic slate asphalt base
+  const grad = ctx.createLinearGradient(0, 0, 512, 0);
+  grad.addColorStop(0, '#1e293b');
+  grad.addColorStop(0.5, '#334155');
+  grad.addColorStop(1, '#1e293b');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Asphalt micro-grain aggregate
+  let seed = 4219;
+  for (let i = 0; i < 3600; i++) {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    const x = seed & 511;
+    const y = (seed >>> 9) & 511;
+    const bright = (seed >>> 18) & 1;
+    ctx.fillStyle = bright ? 'rgba(255,255,255,0.065)' : 'rgba(2,6,23,0.14)';
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  // Subtle horizontal concrete expansion joints
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+  for (let y = 0; y < 512; y += 128) {
+    ctx.fillRect(0, y, 512, 4);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.fillRect(0, y + 4, 512, 2);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+  }
+
+  // 5-lane track divider dashes (at 1/5, 2/5, 3/5, 4/5 of width)
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.52)';
+  const laneXs = [102, 205, 307, 410];
+  for (let i = 0; i < laneXs.length; i++) {
+    const lx = laneXs[i];
+    for (let y = 18; y < 512; y += 128) {
+      ctx.fillRect(lx - 3, y, 6, 72);
     }
   }
-  // Crisp center racing dashes
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-  ctx.fillRect(246, 20, 20, 190);
-  ctx.fillRect(246, 276, 20, 190);
+
+  // Bold outer shoulder warning lines
+  ctx.fillStyle = 'rgba(251, 191, 36, 0.82)';
+  ctx.fillRect(10, 0, 10, 512);
+  ctx.fillRect(492, 0, 10, 512);
 
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
+  return tex;
+}
+
+export function makeBrushedMetalTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  const g = ctx.createLinearGradient(0, 0, 256, 256);
+  g.addColorStop(0, '#94a3b8');
+  g.addColorStop(0.5, '#cbd5e1');
+  g.addColorStop(1, '#64748b');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+
+  for (let y = 0; y < 256; y += 4) {
+    ctx.fillStyle = y % 8 === 0 ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.08)';
+    ctx.fillRect(0, y, 256, 2);
+  }
+  // Panel rivets
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(6, 6, 244, 244);
+  ctx.fillStyle = '#334155';
+  [20, 236].forEach((rx) => {
+    [20, 128, 236].forEach((ry) => {
+      ctx.beginPath();
+      ctx.arc(rx, ry, 5, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  });
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function makeStoneTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#78716c';
+  ctx.fillRect(0, 0, 256, 256);
+  let s = 9187;
+  for (let i = 0; i < 1600; i++) {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    const x = s & 255;
+    const y = (s >>> 8) & 255;
+    const sz = 2 + ((s >>> 16) & 5);
+    ctx.fillStyle = ((s >>> 20) & 1) ? 'rgba(214, 211, 209, 0.18)' : 'rgba(41, 37, 36, 0.25)';
+    ctx.fillRect(x, y, sz, sz);
+  }
+  ctx.strokeStyle = 'rgba(28, 25, 23, 0.55)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(20, 40);
+  ctx.lineTo(110, 95);
+  ctx.lineTo(190, 60);
+  ctx.moveTo(40, 180);
+  ctx.lineTo(140, 145);
+  ctx.lineTo(230, 210);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function makeHazardChevronTexture() {
+  return makeStripeTexture('#fbbf24', '#18181b');
+}
+
+export function makeBoostPadTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#082f49';
+  ctx.fillRect(0, 0, 256, 256);
+  for (let y = 30; y < 256; y += 76) {
+    ctx.fillStyle = '#22d3ee';
+    ctx.beginPath();
+    ctx.moveTo(28, y + 48);
+    ctx.lineTo(128, y);
+    ctx.lineTo(228, y + 48);
+    ctx.lineTo(200, y + 66);
+    ctx.lineTo(128, y + 30);
+    ctx.lineTo(56, y + 66);
+    ctx.closePath();
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 

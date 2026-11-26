@@ -12,7 +12,7 @@ def test_config_store_atomic_roundtrip(tmp_path: Path) -> None:
     cfg_path = tmp_path / "config.json"
     store = ConfigStore(cfg_path)
     assert cfg_path.exists()
-    assert store.get().tower_height_meters == 100
+    assert store.get().tower_height_meters == 450
 
     updated = store.get().model_copy(update={"uninterrupted_climb_seconds": 180.0, "muted": True})
     store.update(updated)
@@ -35,7 +35,7 @@ def test_config_store_backs_up_corrupted_json(tmp_path: Path) -> None:
     cfg_path = tmp_path / "config.json"
     cfg_path.write_text("{corrupted_json", encoding="utf-8")
     store = ConfigStore(cfg_path)
-    assert store.get().tower_height_meters == 100
+    assert store.get().tower_height_meters == 450
     bak_path = tmp_path / "config.json.bak"
     assert bak_path.exists()
     assert bak_path.read_text(encoding="utf-8") == "{corrupted_json"

@@ -34,18 +34,25 @@
     } catch (_err) {}
   }
 
-  function sendSync(winTriggered = false) {
+  function sendSync(winTriggered = false, winner = null) {
     if (isPreview || !isPrimaryLease) return;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     const extras = engine.consumeSyncExtras();
+    const w = winner || null;
     sendJson({
       msg_type: "progress_sync",
       data: {
-        meters: Number(engine.meters.toFixed(1)),
-        checkpoint: Number(engine.checkpointMeters.toFixed(1)),
+        meters: Number(Math.min(1000, Math.max(0, engine.meters)).toFixed(1)),
+        checkpoint: Number(Math.min(1000, Math.max(0, engine.checkpointMeters)).toFixed(1)),
         tower_level: engine.towerLevel,
         win_triggered: Boolean(winTriggered),
         reset_epoch: engine.resetEpoch,
+        world_seed: engine.worldSeed,
+        winner_user_id: w ? String(w.userId || "") : "",
+        winner_username: w ? String(w.username || "") : "",
+        winner_nickname: w ? String(w.nickname || "") : "",
+        winner_avatar_url: w ? String(w.avatarUrl || "") : "",
+        winner_coins: w ? Math.max(0, Math.round(w.coinsSpent || 0)) : 0,
         last_fall: engine.lastFall,
         new_scars: extras.new_scars,
         new_highlights: extras.new_highlights,
@@ -61,7 +68,7 @@
     });
   }
 
-  engine.onWinCallback = () => sendSync(true);
+  engine.onWinCallback = (winner) => sendSync(true, winner);
 
   function handleMessage(raw) {
     let msg;

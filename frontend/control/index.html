@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SkyClimb V4 3D — Yayıncı Stüdyosu</title>
+  <title>SkyClimb V6 3D — 100+ İzleyici Parkur Stüdyosu</title>
   <link rel="stylesheet" href="/control-assets/style.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="logo">🏃 SkyClimb V4 3D</span>
-      <span class="subtitle">Engel Koşusu — Garanti Vuruş Stüdyosu</span>
+      <span class="logo">🏃 SkyClimb V6 3D</span>
+      <span class="subtitle">100+ İzleyici Parkuru • İlk 10 &amp; AI Spiker Stüdyosu</span>
     </div>
 
     <div class="telemetry-strip">
@@ -54,8 +54,8 @@
       <div class="studio-jumps">
         <div class="subhead">⚡ Stüdyo Test Zıplamaları</div>
         <div class="jump-grid">
-          <button class="btn btn-outline btn-sm" data-action="jump_to" data-value="85">🎯 85m Tehlike</button>
-          <button class="btn btn-outline btn-sm" data-action="test_victory">🏆 99m Zafer</button>
+          <button class="btn btn-outline btn-sm" data-action="jump_to" data-value="360">🎯 360m Final</button>
+          <button class="btn btn-outline btn-sm" data-action="test_victory">🏆 447m Zafer</button>
           <button class="btn btn-outline btn-sm" data-action="test_checkpoint">🔒 Checkpoint</button>
           <button class="btn btn-outline btn-sm" data-action="test_fever">🔥 Hyper Fever</button>
           <button class="btn btn-outline btn-sm" data-action="test_boss">🌌 Deprem Boss</button>
@@ -140,8 +140,11 @@
 
       <div class="panel">
         <div class="panel-head">
-          <h2>🔊 Bağımsız Ses & EGO Test Pad'i</h2>
-          <button id="btn-obs-sound" class="btn btn-outline btn-sm">📺 OBS'de Ses Çal</button>
+          <h2>🔊 Bağımsız Ses, Spiker & EGO Test Pad'i</h2>
+          <div class="dual-actions">
+            <button id="btn-test-commentator" class="btn btn-outline btn-sm">🎙️ Spiker Test</button>
+            <button id="btn-obs-sound" class="btn btn-outline btn-sm">📺 OBS'de Ses Çal</button>
+          </div>
         </div>
         <div class="sound-grid">
           <button class="btn btn-outline btn-sm" data-sfx="step">👟 Adım</button>
@@ -203,6 +206,9 @@
             <ul id="list-saviors" class="mini-list"></ul>
           </div>
         </div>
+
+        <div class="subhead">🏆 Yarış Kazananları &amp; Galibiyet Sayıları</div>
+        <ul id="list-winners" class="mini-list"></ul>
 
         <div class="subhead">Canlı Olay Akışı & 1-Tık Moderasyon (🔇 Gölge Sustur • 🚫 Ban • ❌ Veto)</div>
         <ul id="event-feed" class="event-feed"></ul>
@@ -305,7 +311,32 @@
 
           <div class="two-col">
             <label class="field">
-              <span>Etkileşimsiz Tırmanış (sn)</span>
+              <span>Eşzamanlı Yarışçı Sayısı (20–200)</span>
+              <input id="cfg-crowd-size" type="number" min="20" max="200" step="10" />
+            </label>
+            <label class="field">
+              <span>Parkura Katılım Modu</span>
+              <select id="cfg-entry-mode">
+                <option value="comment_or_coin">💬 Yorum / ❤️ Beğeni / 🪙 Jeton</option>
+                <option value="coins_only">🪙 Sadece Min. Jeton İle Katılım</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="two-col">
+            <label class="field">
+              <span>Min. Katılım Jetonu (Jeton Modu)</span>
+              <input id="cfg-min-entry-coins" type="number" min="1" max="1000" step="1" />
+            </label>
+            <label class="field">
+              <span>Spiker Sesi (<span id="cfg-comm-lbl">95%</span>)</span>
+              <input id="cfg-commentator-vol" type="range" min="0" max="1" step="0.05" />
+            </label>
+          </div>
+
+          <div class="two-col">
+            <label class="field">
+              <span>Etkileşimsiz Yarış Süresi (sn)</span>
               <input id="cfg-climb-sec" type="number" min="30" max="600" step="5" />
             </label>
             <label class="field">
@@ -329,6 +360,8 @@
           </div>
 
           <div class="checks-row">
+            <label class="chk"><input id="cfg-commentator-enabled" type="checkbox" /> 🎙️ Yapay Zeka Spiker</label>
+            <label class="chk"><input id="cfg-commentator-tts" type="checkbox" /> 🔊 Spiker Seslendirme (TTS)</label>
             <label class="chk"><input id="cfg-ambient" type="checkbox" /> Müzik</label>
             <label class="chk"><input id="cfg-muted" type="checkbox" /> Sessiz</label>
             <label class="chk"><input id="cfg-ego-blips" type="checkbox" /> EGO Sesi</label>

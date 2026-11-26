@@ -20,17 +20,35 @@ MOCK_USERS = [
     ("yusuf_king", "Yusuf 👑"),
     ("luna_sky", "Luna 🌙"),
     ("alex_turbo", "Alex 🚀"),
+    ("kerem_bey", "Kerem 🦁"),
+    ("defne_star", "Defne 🌟"),
+    ("emre_speed", "Emre 🏎️"),
+    ("nazli_cute", "Nazlı 🦋"),
+    ("burak_boss", "Burak 💪"),
+    ("eda_queen", "Eda 💎"),
+    ("arda_10", "Arda ⚽"),
+    ("melis_pop", "Melis 🎀"),
+    ("tarik_gg", "Tarık 🎯"),
+    ("su_melek", "Su 💧"),
+    ("omer_ninja", "Ömer 🥷"),
+    ("irem_sun", "İrem ☀️"),
+    ("furkan_vip", "Furkan 🦅"),
+    ("ece_neon", "Ece ⚡"),
+    ("can_rocket", "Can 🚀"),
+    ("berna_gold", "Berna 🏆"),
+    ("sinan_tr", "Sinan 🛡️"),
+    ("dila_frost", "Dila ❄️"),
 ]
 
 MOCK_COMMENTS = [
-    "Hadi çık şu kuleye!",
-    "90m'de düşüreceğim 😂",
-    "Sakın düşme!!",
-    "Roket atın şuna 🚀",
-    "Bu sefer 100m geliyor",
-    "Gül yağmuru başlasın 🌹",
-    "Tam zirvede patlayacak!",
-    "Destek verin beğenin ❤️",
+    "!katıl ben de parkurdayım!",
+    "İlk 3 benim olacak 🔥",
+    "Roket gelsin 🚀",
+    "Jetonla uçuyorum 🪙",
+    "Kim birinci şu an?",
+    "!tut düşmeyelim!",
+    "Engeller fena çarpıyor 😂",
+    "Zirvede görüşürüz 🏆",
 ]
 
 
@@ -139,16 +157,16 @@ class MockAdapter(BaseAdapter):
             while self._running and self._demo_enabled:
                 uname, nick = random.choice(MOCK_USERS)
                 roll = random.random()
-                if roll < 0.34:
+                if roll < 0.28:
                     ev = NormalizedEvent(
                         type=EventType.LIKE,
                         user_id=f"mock_{uname}",
                         username=uname,
                         nickname=nick,
                         avatar_url=build_proxy_avatar_url("", uname),
-                        count=random.randint(3, 12),
+                        count=random.randint(4, 15),
                     )
-                elif roll < 0.58:
+                elif roll < 0.56:
                     ev = NormalizedEvent(
                         type=EventType.COMMENT,
                         user_id=f"mock_{uname}",
@@ -157,7 +175,7 @@ class MockAdapter(BaseAdapter):
                         avatar_url=build_proxy_avatar_url("", uname),
                         comment_text=random.choice(MOCK_COMMENTS),
                     )
-                elif roll < 0.82:
+                elif roll < 0.78:
                     ev = NormalizedEvent(
                         type=EventType.GIFT,
                         user_id=f"mock_{uname}",
@@ -167,9 +185,20 @@ class MockAdapter(BaseAdapter):
                         gift_name="Rose",
                         gift_id=5655,
                         coins=1,
-                        count=random.choice([1, 1, 2, 3]),
+                        count=random.choice([1, 2, 3, 5]),
                     )
-                elif roll < 0.94:
+                elif roll < 0.89:
+                    ev = NormalizedEvent(
+                        type=EventType.GIFT,
+                        user_id=f"mock_{uname}",
+                        username=uname,
+                        nickname=nick,
+                        avatar_url=build_proxy_avatar_url("", uname),
+                        gift_name="Finger Heart",
+                        coins=5,
+                        count=random.choice([1, 2]),
+                    )
+                elif roll < 0.96:
                     ev = NormalizedEvent(
                         type=EventType.GIFT,
                         user_id=f"mock_{uname}",
@@ -188,12 +217,11 @@ class MockAdapter(BaseAdapter):
                         username=uname,
                         nickname=nick,
                         avatar_url=build_proxy_avatar_url("", uname),
-                        gift_name="Galaxy",
-                        gift_id=7168,
-                        coins=1000,
+                        gift_name="Hand Hearts",
+                        coins=100,
                         count=1,
                     )
                 await self.on_event(ev)
-                await asyncio.sleep(random.uniform(1.1, 2.6))
+                await asyncio.sleep(random.uniform(0.9, 1.85))
         except asyncio.CancelledError:
             raise

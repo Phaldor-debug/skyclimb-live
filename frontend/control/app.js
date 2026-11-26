@@ -195,6 +195,7 @@
 
     renderBoard("list-saboteurs", snap.saboteurs || [], true);
     renderBoard("list-saviors", snap.saviors || [], false);
+    renderWinnersBoard("list-winners", snap.winners || []);
 
     const feed = $("event-feed");
     feed.innerHTML = "";
@@ -264,6 +265,28 @@
       rightWrap.appendChild(makeModButtons(entry.user_id, entry.username));
       li.appendChild(nameSpan);
       li.appendChild(rightWrap);
+      ul.appendChild(li);
+    });
+  }
+
+  function renderWinnersBoard(id, items) {
+    const ul = $(id);
+    if (!ul) return;
+    ul.innerHTML = "";
+    if (!items || !items.length) {
+      const li = document.createElement("li");
+      li.textContent = "Henüz şampiyon yok — İlk yarışı kazanan burada listelenir";
+      li.style.color = "#64748b";
+      ul.appendChild(li);
+      return;
+    }
+    items.slice(0, 8).forEach((w, idx) => {
+      const li = document.createElement("li");
+      const left = document.createElement("span");
+      left.textContent = `${idx + 1}. 🏆 ${w.nickname || w.username}`;
+      const right = document.createElement("strong");
+      right.textContent = `${w.wins || 1}x Zafer` + (w.total_coins > 0 ? ` (${w.total_coins}🪙)` : "");
+      li.append(left, right);
       ul.appendChild(li);
     });
   }
@@ -493,6 +516,14 @@
     $("cfg-cta").value = cfg.cta_text || "";
     $("cfg-theme").value = cfg.theme_override || "auto";
     $("cfg-fx").value = cfg.fx_quality || "high";
+    $("cfg-crowd-size").value = cfg.crowd_size || 100;
+    $("cfg-entry-mode").value = cfg.entry_mode || "comment_or_coin";
+    $("cfg-min-entry-coins").value = cfg.min_entry_coins || 1;
+    const commVol = typeof cfg.commentator_volume === "number" ? cfg.commentator_volume : 0.95;
+    $("cfg-commentator-vol").value = commVol;
+    $("cfg-comm-lbl").textContent = `${Math.round(commVol * 100)}%`;
+    $("cfg-commentator-enabled").checked = cfg.commentator_enabled !== false;
+    $("cfg-commentator-tts").checked = cfg.commentator_tts_enabled !== false;
     $("cfg-climb-sec").value = cfg.uninterrupted_climb_seconds;
     $("cfg-drop-min").value = cfg.base_rose_drop_min;
     $("cfg-drop-max").value = cfg.base_rose_drop_max;
@@ -628,6 +659,12 @@
     "cfg-cta",
     "cfg-theme",
     "cfg-fx",
+    "cfg-crowd-size",
+    "cfg-entry-mode",
+    "cfg-min-entry-coins",
+    "cfg-commentator-vol",
+    "cfg-commentator-enabled",
+    "cfg-commentator-tts",
     "cfg-climb-sec",
     "cfg-drop-min",
     "cfg-drop-max",
@@ -656,6 +693,9 @@
   });
   $("cfg-mus-vol").addEventListener("input", () => {
     $("cfg-mus-lbl").textContent = `${Math.round(Number($("cfg-mus-vol").value) * 100)}%`;
+  });
+  $("cfg-commentator-vol").addEventListener("input", () => {
+    $("cfg-comm-lbl").textContent = `${Math.round(Number($("cfg-commentator-vol").value) * 100)}%`;
   });
 
   document.querySelectorAll("[data-sim]").forEach((btn) => {
@@ -853,7 +893,13 @@
       cta_text: $("cfg-cta").value.trim() || serverCfg.cta_text,
       theme_override: $("cfg-theme").value,
       fx_quality: $("cfg-fx").value,
-      uninterrupted_climb_seconds: Number($("cfg-climb-sec").value) || 150,
+      crowd_size: Math.max(20, Math.min(200, Number($("cfg-crowd-size").value) || 100)),
+      entry_mode: $("cfg-entry-mode").value,
+      min_entry_coins: Math.max(1, Number($("cfg-min-entry-coins").value) || 1),
+      commentator_volume: Number($("cfg-commentator-vol").value),
+      commentator_enabled: $("cfg-commentator-enabled").checked,
+      commentator_tts_enabled: $("cfg-commentator-tts").checked,
+      uninterrupted_climb_seconds: Number($("cfg-climb-sec").value) || 90,
       base_rose_drop_min: Number($("cfg-drop-min").value) || 2,
       base_rose_drop_max: Number($("cfg-drop-max").value) || 15,
       sound_volume: Number($("cfg-sfx-vol").value),
@@ -961,6 +1007,15 @@
     }
   });
 
+  $("btn-test-commentator").addEventListener("click", async () => {
+    try {
+      await api("/api/game/action", "POST", { action: "test_commentator" });
+      showToast("🎙️ Yapay zeka spiker test edildi!");
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
   // Keyboard shortcuts 1-7
   window.addEventListener("keydown", async (e) => {
     if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
@@ -1019,6 +1074,7 @@
                 $("stat-wins").textContent = `${snap.wins_count || 0} 🏆 / ${Number(snap.highest_meters || 0).toFixed(0)}m`;
                 renderBoard("list-saboteurs", snap.saboteurs || [], true);
                 renderBoard("list-saviors", snap.saviors || [], false);
+                renderWinnersBoard("list-winners", snap.winners || []);
               })
               .catch(() => {});
           }, 450);

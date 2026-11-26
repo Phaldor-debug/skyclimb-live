@@ -184,9 +184,15 @@ class TeamConfig(BaseModel):
 
 
 class GameConfig(BaseModel):
-    tower_height_meters: int = Field(default=100, ge=50, le=500)
-    checkpoint_interval: int = Field(default=25, ge=10, le=100)
-    uninterrupted_climb_seconds: float = Field(default=55.0, ge=30.0, le=600.0)
+    tower_height_meters: int = Field(default=450, ge=50, le=1000)
+    checkpoint_interval: int = Field(default=90, ge=10, le=200)
+    uninterrupted_climb_seconds: float = Field(default=90.0, ge=30.0, le=600.0)
+    crowd_size: int = Field(default=100, ge=20, le=200)
+    entry_mode: str = "comment_or_coin"  # comment_or_coin | coins_only
+    min_entry_coins: int = Field(default=1, ge=1, le=1000)
+    commentator_enabled: bool = True
+    commentator_tts_enabled: bool = True
+    commentator_volume: float = Field(default=0.95, ge=0.0, le=1.0)
     base_rose_drop_min: float = Field(default=2.0, ge=0.5, le=25.0)
     base_rose_drop_max: float = Field(default=15.0, ge=2.0, le=50.0)
     max_boulders_on_screen: int = Field(default=25, ge=5, le=60)
@@ -205,7 +211,7 @@ class GameConfig(BaseModel):
     combo_window_sec: float = Field(default=2.5, ge=0.5, le=10.0)
     boss_pierces_shield: bool = True
     cta_text: str = Field(
-        default="💬 YAZ=YARIŞA KATIL • 🌹 DÜŞÜR • 🍩 ROKET • 🌌 BOSS",
+        default="💬 YAZ=KATIL • 🪙 JETON=ROKET & ZAFER • 🏆 İLK 10 CANLI",
         max_length=120,
     )
     stream_title: str = Field(default="SABOTAJ KULESİ", max_length=80)
@@ -232,6 +238,8 @@ class GameConfig(BaseModel):
             raise ValueError("base_rose_drop_min cannot exceed base_rose_drop_max")
         if self.fx_quality not in ("high", "low"):
             self.fx_quality = "high"
+        if self.entry_mode not in ("comment_or_coin", "coins_only"):
+            self.entry_mode = "comment_or_coin"
         if self.theme_override not in ("auto", "foundry", "skyline", "storm", "orbital"):
             self.theme_override = "auto"
         if self.language not in ("tr", "en", "icon"):
@@ -270,6 +278,16 @@ class AdapterStatus(BaseModel):
     demo_enabled: bool = False
     target: str = ""
     last_event_at: Optional[float] = None
+
+
+class WinnerEntry(BaseModel):
+    user_id: str
+    username: str
+    nickname: str
+    avatar_url: str = ""
+    wins: int = 1
+    total_coins: int = 0
+    last_won_at: float = Field(default_factory=time.time)
 
 
 class LeaderboardEntry(BaseModel):
@@ -350,6 +368,7 @@ class SessionSnapshot(BaseModel):
     telemetry: Optional[OverlayTelemetry] = None
     saboteurs: list[LeaderboardEntry] = Field(default_factory=list)
     saviors: list[LeaderboardEntry] = Field(default_factory=list)
+    winners: list[WinnerEntry] = Field(default_factory=list)
     recent_events: list[NormalizedEvent] = Field(default_factory=list)
     adapter_status: AdapterStatus = Field(default_factory=AdapterStatus)
     lan_party_url: str = ""
@@ -371,6 +390,12 @@ class ProgressSyncPayload(BaseModel):
     tower_level: int = Field(ge=1)
     win_triggered: bool = False
     reset_epoch: int = 0
+    world_seed: Optional[int] = None
+    winner_user_id: str = ""
+    winner_username: str = ""
+    winner_nickname: str = ""
+    winner_avatar_url: str = ""
+    winner_coins: int = 0
     last_fall: Optional[LastFallInfo] = None
     new_scar: Optional[WallScar] = None
     new_highlight: Optional[HighlightMoment] = None

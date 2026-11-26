@@ -24,7 +24,7 @@ def test_rest_endpoints_v3_lease_epoch_moderation_party_preflight(tmp_path: Path
         # Health + Favicon + Mobile Party page
         r = client.get("/health")
         assert r.status_code == 200
-        assert r.json()["version"] == "4.0.0"
+        assert r.json()["version"] == "6.0.0"
 
         play_page = client.get("/play")
         assert play_page.status_code == 200
@@ -340,3 +340,83 @@ def test_rest_endpoints_v3_lease_epoch_moderation_party_preflight(tmp_path: Path
             assert next_msg["msg_type"] == "adapter_status"
             assert next_msg["data"]["demo_enabled"] is True
             client.post("/api/mock/demo", json={"enabled": False})
+
+
+def test_v6_winners_hall_of_fame_and_config_roundtrip(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "config.json"
+    sess_path = tmp_path / "session_state.json"
+    app = create_app(config_path=cfg_path, session_path=sess_path)
+    with TestClient(app) as client:
+        # V6 config fields persist cleanly
+        cfg = client.get("/api/config").json()
+        assert cfg["tower_height_meters"] == 450
+        assert cfg["crowd_size"] == 100
+        cfg["crowd_size"] = 150
+        cfg["entry_mode"] = "coins_only"
+        cfg["min_entry_coins"] = 5
+        cfg["commentator_tts_enabled"] = False
+        put_res = client.put("/api/config", json=cfg)
+        assert put_res.status_code == 200
+        assert put_res.json()["crowd_size"] == 150
+        assert put_res.json()["entry_mode"] == "coins_only"
+
+        # test_commentator studio action works cleanly
+        act_res = client.post("/api/game/action", json={"action": "test_commentator"})
+        assert act_res.status_code == 200
+
+        # Primary overlay progress_sync with winner populates persistent winners list
+        with client.websocket_connect("/ws/overlay?role=primary") as ws_ov:
+            ws_ov.receive_json()
+            ws_ov.receive_json()
+            ws_ov.receive_json()
+            ws_ov.send_json(
+                {
+                    "msg_type": "progress_sync",
+                    "data": {
+                        "meters": 450.0,
+                        "checkpoint": 360.0,
+                        "tower_level": 1,
+                        "win_triggered": True,
+                        "reset_epoch": 0,
+                        "winner_user_id": "mock_mert_pro",
+                        "winner_username": "mert_pro",
+                        "winner_nickname": "Mert 🔥",
+                        "winner_coins": 30,
+                    },
+                }
+            )
+            ws_ov.send_json(
+                {
+                    "msg_type": "progress_sync",
+                    "data": {
+                        "meters": 450.0,
+                        "checkpoint": 360.0,
+                        "tower_level": 2,
+                        "win_triggered": True,
+                        "reset_epoch": 0,
+                        "winner_user_id": "mock_mert_pro",
+                        "winner_username": "mert_pro",
+                        "winner_nickname": "Mert 🔥",
+                        "winner_coins": 60,
+                    },
+                }
+            )
+        snap = client.get("/api/state").json()
+        assert snap["wins_count"] == 2
+        assert len(snap["winners"]) == 1
+        assert snap["winners"][0]["nickname"] == "Mert 🔥"
+        assert snap["winners"][0]["wins"] == 2
+        assert snap["winners"][0]["total_coins"] == 60
+
+        # Moderation veto also clears winner from persistent winners & moderation_redact WS broadcast
+        with client.websocket_connect("/ws/overlay?role=primary") as ws_ov:
+            ws_ov.receive_json()
+            ws_ov.receive_json()
+            ws_ov.receive_json()
+            client.post(
+                "/api/moderation/action",
+                json={"action": "veto", "user_id": "mock_mert_pro", "username": "mert_pro"},
+            )
+            redact_msg = ws_ov.receive_json()
+            assert redact_msg["msg_type"] == "moderation_redact"
+            assert redact_msg["data"]["winners"] == []

@@ -20,6 +20,8 @@ function installDomStub() {
     save: noop,
     restore: noop,
     fillText: noop,
+    roundRect: noop,
+    createLinearGradient: () => ({ addColorStop: noop }),
   };
   globalThis.document = {
     createElement: () => ({
@@ -35,7 +37,7 @@ installDomStub();
 const { ImpactDirector } = await import('../frontend/overlay/src3d/impactDirector.js');
 const { PfpTextureCache } = await import('../frontend/overlay/src3d/textures.js');
 const { TrackSystem } = await import('../frontend/overlay/src3d/track.js');
-const { ViewerRacerSwarm } = await import('../frontend/overlay/src3d/viewerRacers.js');
+const { CrowdRacerSystem } = await import('../frontend/overlay/src3d/crowdRacers.js');
 
 function makeEngineStub(startMeters = 40, state = 'RUN') {
   const scene = new THREE.Scene();
@@ -243,59 +245,65 @@ test('PfpTextureCache returns per-initial texture synchronously for unseen users
   assert.notEqual(texB, texA);
 });
 
-test('V5 TrackSystem builds real sky gaps, shatters fragile glass & detects sweeper jump height', () => {
+test('V6 TrackSystem builds real sky gaps, shatters & auto-respawns glass & detects sweeper jump height', () => {
   const scene = new THREE.Scene();
   const pfpCache = new PfpTextureCache();
   pfpCache._fetchAndQueue = async () => {};
   const track = new TrackSystem(scene, pfpCache, { burst: () => {} });
-  track.buildCourse(12345, 100, 25);
+  track.buildCourse(12345, 450, 90);
 
   const gapSeg = track.segments.find((s) => s.type === 'SKY_GAP');
   const glassSeg = track.segments.find((s) => s.type === 'GLASS_BRIDGE');
   const sweeperSeg = track.segments.find((s) => s.type === 'SWEEPER');
   assert.ok(gapSeg && glassSeg && sweeperSeg, 'all core obstacle segments should exist');
 
-  // Open sky void must have hasFloor: false
-  const gapFloor = track.sampleGround(gapSeg.gapStartM + 1.0, 0);
-  assert.equal(gapFloor.hasFloor, false);
+  // Strict gap invariant: 3.6m void hasFloor: false, landing deck after gapEndM hasFloor: true
+  assert.equal(track.sampleGround(gapSeg.gapStartM + 1.0, 0).hasFloor, false);
+  assert.equal(track.sampleGround(gapSeg.gapEndM + 0.5, 0).hasFloor, true);
 
-  // Fragile glass pane shatters and becomes a sky void
-  const fragileX = -glassSeg.safeSide * 1.85;
-  const beforeShatter = track.sampleGround(glassSeg.bridgeStartM + 1.0, fragileX);
+  // Fragile glass pane shatters temporarily and auto-respawns after 3.5s
+  const colXs = [-5.4, -1.8, 1.8, 5.4];
+  const fragCol = glassSeg.safeCols.findIndex((safe) => !safe);
+  assert.ok(fragCol >= 0);
+  const beforeShatter = track.sampleGround(glassSeg.bridgeStartM + 1.0, colXs[fragCol], 10.0);
   assert.ok(beforeShatter.fragileSeg);
-  track.shatterGlass(beforeShatter.fragileSeg, null);
-  const afterShatter = track.sampleGround(glassSeg.bridgeStartM + 1.0, fragileX);
-  assert.equal(afterShatter.hasFloor, false);
+  track.shatterGlass(beforeShatter.fragileSeg, beforeShatter.fragileCol, null, 10.0);
+  assert.equal(track.sampleGround(glassSeg.bridgeStartM + 1.0, colXs[fragCol], 10.5).hasFloor, false);
+  assert.equal(track.sampleGround(glassSeg.bridgeStartM + 1.0, colXs[fragCol], 14.0).hasFloor, true);
 
-  // Sweeper beam collides when grounded (y=0) at intersecting angle, clears when jumping (y=1.5)
-  const beamX = 1.6;
+  // Twin sweeper hub at -3.8: hits at y=0, clears cleanly when jumping y=1.4
+  const beamX = -2.2;
   const elapsedAtZeroAngle = (0 - sweeperSeg.sweeperPhase) / sweeperSeg.sweeperSpeed;
   const hitLow = track.checkObstacleCollisions(sweeperSeg.sweeperMidM, beamX, 0.0, elapsedAtZeroAngle);
   assert.equal(hitLow.hit, true);
   assert.equal(hitLow.kind, 'sweeper');
-  const clearHigh = track.checkObstacleCollisions(sweeperSeg.sweeperMidM, beamX, 1.5, elapsedAtZeroAngle);
+  const clearHigh = track.checkObstacleCollisions(sweeperSeg.sweeperMidM, beamX, 1.4, elapsedAtZeroAngle);
   assert.equal(clearHigh.hit, false);
 });
 
-test('V5 ViewerRacerSwarm joins real viewers over bots and boosts on like', () => {
+test('V6 CrowdRacerSystem joins real viewers over 100 bots, enforces coins_only & computes Top-10', () => {
   const scene = new THREE.Scene();
-  const pfpCache = new PfpTextureCache();
-  pfpCache._fetchAndQueue = async () => {};
-  const swarm = new ViewerRacerSwarm(scene, pfpCache);
-  assert.equal(swarm.racers.length, 8);
-  assert.equal(swarm.racers.every((r) => !r.isReal), true);
+  const crowd = new CrowdRacerSystem(scene, null, 100);
+  assert.equal(crowd.activeCount, 100);
+  assert.equal(crowd.racers.slice(0, 100).every((r) => !r.isReal), true);
 
-  swarm.joinOrBoostViewer(
-    { type: 'like', user_id: 'viewer_real_1', username: 'berke', nickname: 'BerkePro', count: 10 },
-    20
+  const rejected = crowd.joinOrBoostViewer(
+    { type: 'comment', user_id: 'free_user', username: 'free', nickname: 'FreeUser' },
+    0,
+    { entryMode: 'coins_only', minEntryCoins: 5 }
   );
-  const real = swarm.racers.find((r) => r.userId === 'viewer_real_1');
-  assert.ok(real && real.isReal);
-  assert.ok(real.boostTimer > 2.0);
-  const cam = new THREE.PerspectiveCamera(58, 1080 / 1920, 0.3, 500);
-  cam.position.set(0.55, 4.4, 11.4);
-  cam.lookAt(0.1, -0.5, -13.0);
-  cam.updateMatrixWorld();
-  const badges = swarm.getProjectedBadges(cam, 1080, 1920, 0);
-  assert.ok(Array.isArray(badges));
+  assert.equal(rejected.accepted, false);
+
+  const joined = crowd.joinOrBoostViewer(
+    { type: 'gift', user_id: 'viewer_real_1', username: 'berke', nickname: 'BerkePro', coins: 30, count: 1 },
+    30,
+    { entryMode: 'coins_only', minEntryCoins: 5 }
+  );
+  assert.equal(joined.accepted, true);
+  assert.equal(joined.joinedNew, true);
+  assert.ok(joined.racer.coinBoostTimer >= 8.0);
+  assert.ok(joined.racer.shieldTimer >= 8.0);
+
+  const top10 = crowd.getTopStandings(10);
+  assert.equal(top10.length, 10);
 });

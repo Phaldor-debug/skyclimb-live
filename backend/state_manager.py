@@ -20,6 +20,7 @@ from backend.models import (
     SessionSnapshot,
     TeamConfig,
     WallScar,
+    WinnerEntry,
     default_gift_rules,
 )
 from backend.moderation import sanitize_display_text
@@ -29,7 +30,7 @@ from backend.session_store import SessionStore
 CHAOS_PRESETS: dict[str, dict[str, Any]] = {
     "sakin": {
         "label": "Sakin Akış",
-        "uninterrupted_climb_seconds": 70.0,
+        "uninterrupted_climb_seconds": 110.0,
         "base_rose_drop_min": 1.5,
         "base_rose_drop_max": 9.0,
         "like_turbo_per_like": 1.8,
@@ -38,7 +39,7 @@ CHAOS_PRESETS: dict[str, dict[str, Any]] = {
     },
     "normal": {
         "label": "Dengeli (Önerilen)",
-        "uninterrupted_climb_seconds": 55.0,
+        "uninterrupted_climb_seconds": 90.0,
         "base_rose_drop_min": 2.0,
         "base_rose_drop_max": 15.0,
         "like_turbo_per_like": 1.4,
@@ -47,7 +48,7 @@ CHAOS_PRESETS: dict[str, dict[str, Any]] = {
     },
     "kaos": {
         "label": "Kaos Fırtınası",
-        "uninterrupted_climb_seconds": 42.0,
+        "uninterrupted_climb_seconds": 72.0,
         "base_rose_drop_min": 3.5,
         "base_rose_drop_max": 22.0,
         "like_turbo_per_like": 2.2,
@@ -56,7 +57,7 @@ CHAOS_PRESETS: dict[str, dict[str, Any]] = {
     },
     "turnuva": {
         "label": "Turnuva Modu",
-        "uninterrupted_climb_seconds": 60.0,
+        "uninterrupted_climb_seconds": 100.0,
         "base_rose_drop_min": 2.5,
         "base_rose_drop_max": 17.0,
         "like_turbo_per_like": 1.2,
@@ -65,7 +66,7 @@ CHAOS_PRESETS: dict[str, dict[str, Any]] = {
     },
     "son10dk": {
         "label": "Son 10 Dakika Hype",
-        "uninterrupted_climb_seconds": 35.0,
+        "uninterrupted_climb_seconds": 60.0,
         "base_rose_drop_min": 4.0,
         "base_rose_drop_max": 26.0,
         "like_turbo_per_like": 2.8,
@@ -163,6 +164,7 @@ class StateManager:
 
         self._saboteurs: dict[str, LeaderboardEntry] = {}
         self._saviors: dict[str, LeaderboardEntry] = {}
+        self._winners: dict[str, WinnerEntry] = {}
         self._recent_events: deque[NormalizedEvent] = deque(maxlen=max_recent)
         self._scars: dict[int, WallScar] = {}  # 5m band key -> WallScar
         self._highlights: deque[HighlightMoment] = deque(maxlen=25)
@@ -208,6 +210,11 @@ class StateManager:
             for item in raw.get("saviors") or []:
                 entry = LeaderboardEntry.model_validate(item)
                 self._saviors[entry.user_id] = entry
+            for item in raw.get("winners") or []:
+                w_entry = WinnerEntry.model_validate(item)
+                w_key = (w_entry.user_id or w_entry.username or w_entry.nickname).strip().lower()
+                if w_key:
+                    self._winners[w_key] = w_entry
             for sc in raw.get("scars") or []:
                 scar = WallScar.model_validate(sc)
                 band = int(scar.meters // 5)
@@ -250,6 +257,7 @@ class StateManager:
                     "last_fall": self.last_fall.model_dump(mode="json") if self.last_fall else None,
                     "saboteurs": [e.model_dump(mode="json") for e in self._saboteurs.values()],
                     "saviors": [e.model_dump(mode="json") for e in self._saviors.values()],
+                    "winners": [w.model_dump(mode="json") for w in self._winners.values()],
                     "scars": [s.model_dump(mode="json") for s in self._scars.values()],
                     "highlights": [h.model_dump(mode="json") for h in self._highlights],
                     "banned_users": sorted(self.banned_users),
@@ -494,6 +502,8 @@ class StateManager:
         for board in (self._saboteurs, self._saviors):
             for entry in board.values():
                 entry.avatar_url = build_proxy_avatar_url("", entry.username or "u")
+        for winner in self._winners.values():
+            winner.avatar_url = build_proxy_avatar_url("", winner.username or winner.nickname or "u")
         for band, sc in list(self._scars.items()):
             self._scars[band] = sc.model_copy(
                 update={"avatar_url": build_proxy_avatar_url("", sc.nickname or "u")}
@@ -526,6 +536,17 @@ class StateManager:
             ]
             for k in to_del:
                 board.pop(k, None)
+
+        win_del = [
+            k
+            for k, w in self._winners.items()
+            if k.lower() in keys
+            or w.user_id.lower() in keys
+            or w.username.lower() in keys
+            or w.nickname.lower() in keys
+        ]
+        for k in win_del:
+            self._winners.pop(k, None)
 
         scar_del = [
             band
@@ -562,6 +583,8 @@ class StateManager:
         self.current_meters = payload.meters
         self.checkpoint_meters = payload.checkpoint
         self.tower_level = payload.tower_level
+        if payload.world_seed is not None and (level_advanced or payload.world_seed != self.world_seed):
+            self.world_seed = payload.world_seed
         if payload.meters > self.highest_meters:
             self.highest_meters = payload.meters
         if level_advanced:
@@ -597,6 +620,30 @@ class StateManager:
         if payload.win_triggered and payload.tower_level > self._last_won_level:
             self._last_won_level = payload.tower_level
             self.wins_count += 1
+            w_uid = (payload.winner_user_id or "").strip()
+            w_uname = (payload.winner_username or "").strip()
+            w_nick = (payload.winner_nickname or w_uname).strip()
+            w_key = (w_uid or w_uname or w_nick).lower()
+            if w_key:
+                prev_w = self._winners.get(w_key)
+                if prev_w is None:
+                    self._winners[w_key] = WinnerEntry(
+                        user_id=w_uid or w_key,
+                        username=w_uname or w_nick or w_key,
+                        nickname=w_nick or w_uname or w_key,
+                        avatar_url=payload.winner_avatar_url or "",
+                        wins=1,
+                        total_coins=max(0, int(payload.winner_coins or 0)),
+                        last_won_at=time.time(),
+                    )
+                else:
+                    prev_w.wins += 1
+                    prev_w.total_coins = max(prev_w.total_coins, int(payload.winner_coins or 0))
+                    if w_nick:
+                        prev_w.nickname = w_nick
+                    if payload.winner_avatar_url:
+                        prev_w.avatar_url = payload.winner_avatar_url
+                    prev_w.last_won_at = time.time()
 
         self.persist_session(force=False)
         return True, False
@@ -631,6 +678,7 @@ class StateManager:
         self.team_scores = {"left": 0, "right": 0}
         self._saboteurs.clear()
         self._saviors.clear()
+        self._winners.clear()
         self._recent_events.clear()
         self._scars.clear()
         self._highlights.clear()
@@ -668,6 +716,13 @@ class StateManager:
             telemetry=self.telemetry.model_copy() if self.telemetry else None,
             saboteurs=self._top_entries(self._saboteurs, limit=5),
             saviors=self._top_entries(self._saviors, limit=5),
+            winners=[
+                w.model_copy()
+                for w in sorted(
+                    self._winners.values(),
+                    key=lambda e: (-e.wins, -e.total_coins, -e.last_won_at),
+                )[:12]
+            ],
             recent_events=list(self._recent_events)[:recent_limit],
             adapter_status=self.get_adapter_status(),
         )

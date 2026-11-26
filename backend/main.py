@@ -229,7 +229,7 @@ def create_app(
             await runtime.adapter.stop()
         await runtime.avatar_proxy.shutdown()
 
-    app = FastAPI(title="SkyClimb V4 3D — Engel Koşusu", version="4.0.0", lifespan=lifespan)
+    app = FastAPI(title="SkyClimb V6 3D — 100+ İzleyici Parkur Yarışı", version="6.0.0", lifespan=lifespan)
     app.state.runtime = runtime
 
     @app.get("/favicon.ico")
@@ -242,7 +242,7 @@ def create_app(
 
     @app.get("/health")
     async def health() -> dict[str, str]:
-        return {"status": "ok", "version": "4.0.0"}
+        return {"status": "ok", "version": "6.0.0"}
 
     @app.get("/api/state", dependencies=[Depends(require_local_admin)])
     async def get_state(request: Request) -> dict:
@@ -277,6 +277,7 @@ def create_app(
                     "scars": snap["scars"],
                     "last_fall": snap["last_fall"],
                     "pinned_rival": snap["pinned_rival"],
+                    "winners": snap["winners"],
                 },
             )
         await runtime.bus.broadcast_all("config_update", payload)
@@ -357,6 +358,7 @@ def create_app(
                     "scars": snap["scars"],
                     "last_fall": snap["last_fall"],
                     "pinned_rival": snap["pinned_rival"],
+                    "winners": snap["winners"],
                 },
             )
         return {"ok": True, "action": act, "snapshot": snap}
@@ -417,9 +419,9 @@ def create_app(
         checks = [
             PreflightCheck(
                 key="server",
-                label="SkyClimb V4 3D Sunucusu",
+                label="SkyClimb V6 3D Sunucusu",
                 ok=True,
-                detail="FastAPI + WebGL2 + Çökme Kurtarma aktif",
+                detail="FastAPI + WebGL2 + 100+ Yarışçı Motoru aktif",
             ),
             PreflightCheck(
                 key="primary_overlay",
@@ -562,6 +564,7 @@ def create_app(
                         "scars": snap["scars"],
                         "last_fall": snap["last_fall"],
                         "pinned_rival": snap["pinned_rival"],
+                        "winners": snap["winners"],
                     },
                 )
             await runtime.bus.broadcast_all("config_update", payload)
@@ -594,7 +597,15 @@ def create_app(
             await runtime.bus.broadcast_all("control_action", {"action": "clear_rival", "text": ""})
             return {"ok": True, "pinned_rival": ""}
 
-        if action in ("jump_to", "test_victory", "test_checkpoint", "test_fever", "test_boss", "sound_test"):
+        if action in (
+            "jump_to",
+            "test_victory",
+            "test_checkpoint",
+            "test_fever",
+            "test_boss",
+            "sound_test",
+            "test_commentator",
+        ):
             await runtime.bus.broadcast_overlay(
                 "control_action",
                 {"action": action, "value": req.value, "text": req.text},
