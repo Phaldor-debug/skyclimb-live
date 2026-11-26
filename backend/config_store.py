@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import threading
+import time
 
 from pydantic import ValidationError
 
@@ -43,7 +44,14 @@ class ConfigStore:
             fh.write(payload)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp_path, self.path)
+        for attempt in range(3):
+            try:
+                os.replace(tmp_path, self.path)
+                return
+            except PermissionError:
+                if attempt == 2:
+                    raise
+                time.sleep(0.04)
 
     def get(self) -> GameConfig:
         with self._lock:

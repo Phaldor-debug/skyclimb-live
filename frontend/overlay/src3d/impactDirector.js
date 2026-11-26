@@ -26,8 +26,10 @@ export class ImpactDirector {
 
     // Active scripted strike (100% deterministic contact!)
     this.activeStrike = null;
+    this.queuedStrike = null;
     this.pendingPushMeters = 0;
     this.pendingFloorLimit = 0;
+    this.pendingIsBoss = false;
     this.shieldHp = 0;
     this.shieldMaxHp = 18;
     this.popups = []; // 3D world-space popups projected to HUD canvas
@@ -40,6 +42,7 @@ export class ImpactDirector {
     this.weaponRoot.visible = false;
 
     const redGloveMat = new THREE.MeshPhysicalMaterial({ color: '#ef4444', roughness: 0.18, clearcoat: 1.0 });
+    const whiteTrimMat = new THREE.MeshPhysicalMaterial({ color: '#f8fafc', roughness: 0.25, clearcoat: 0.7 });
     const yellowMat = new THREE.MeshPhysicalMaterial({ color: '#fbbf24', roughness: 0.22, clearcoat: 0.8 });
     const cyanIceMat = new THREE.MeshPhysicalMaterial({ color: '#38bdf8', roughness: 0.12, clearcoat: 1.0 });
     const pinkCandyMat = new THREE.MeshPhysicalMaterial({ color: '#ec4899', roughness: 0.18, clearcoat: 1.0 });
@@ -51,17 +54,22 @@ export class ImpactDirector {
       roughness: 0.2,
     });
 
-    // Tier 1: Spring Boxing Glove
+    // Tier 1: Sculpted Spring Boxing Glove (fist + thumb + white cuff + coiled spring rings)
     this.gloveGroup = new THREE.Group();
-    const gloveSphere = new THREE.Mesh(new THREE.SphereGeometry(0.95, 18, 16), redGloveMat);
-    gloveSphere.scale.set(1.05, 0.95, 1.25);
-    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.72, 0.55, 14), yellowMat);
+    const gloveSphere = new THREE.Mesh(new THREE.SphereGeometry(0.66, 18, 16), redGloveMat);
+    gloveSphere.scale.set(1.05, 0.92, 1.15);
+    const gloveThumb = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), redGloveMat);
+    gloveThumb.position.set(0.56, -0.06, 0.16);
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.4, 14), whiteTrimMat);
     cuff.rotation.x = Math.PI / 2;
-    cuff.position.z = -0.95;
-    const spring = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 2.2, 10), yellowMat);
-    spring.rotation.x = Math.PI / 2;
-    spring.position.z = -2.1;
-    this.gloveGroup.add(gloveSphere, cuff, spring);
+    cuff.position.z = -0.78;
+    this.gloveGroup.add(gloveSphere, gloveThumb, cuff);
+    const coilGeo = new THREE.TorusGeometry(0.24, 0.065, 8, 16);
+    for (let c = 0; c < 3; c++) {
+      const coil = new THREE.Mesh(coilGeo, yellowMat);
+      coil.position.z = -1.2 - c * 0.42;
+      this.gloveGroup.add(coil);
+    }
 
     // Tier 2: Toy Ice Hammer
     this.hammerGroup = new THREE.Group();
@@ -93,10 +101,10 @@ export class ImpactDirector {
     this.bossGroup.add(anvilBase, anvilTop);
 
     // Upright PFP Holo-Card above active weapon
-    this.pfpMat = new THREE.SpriteMaterial({ map: this.pfpCache.defaultTexture, depthTest: false });
+    this.pfpMat = new THREE.SpriteMaterial({ map: this.pfpCache.defaultTexture, depthTest: true });
     this.pfpSprite = new THREE.Sprite(this.pfpMat);
-    this.pfpSprite.scale.set(1.65, 1.65, 1);
-    this.pfpSprite.position.set(0, 2.8, 0);
+    this.pfpSprite.scale.set(0.92, 0.92, 1);
+    this.pfpSprite.position.set(0, 1.55, 0);
 
     // Ground Telegraph Target Ring under EGO
     this.ringMat = new THREE.MeshBasicMaterial({
@@ -116,14 +124,30 @@ export class ImpactDirector {
 
   reset() {
     this.activeStrike = null;
+    this.queuedStrike = null;
     this.pendingPushMeters = 0;
     this.pendingFloorLimit = 0;
+    this.pendingIsBoss = false;
     this.shieldHp = 0;
     this.shieldMaxHp = 18;
     this.popups.length = 0;
     this.pfpMat.map = this.pfpCache.defaultTexture;
     this.weaponRoot.visible = false;
     this.targetRing.visible = false;
+  }
+
+  clearActiveStrikes() {
+    this.activeStrike = null;
+    this.queuedStrike = null;
+    this.pendingPushMeters = 0;
+    this.pendingIsBoss = false;
+    this.weaponRoot.visible = false;
+    this.targetRing.visible = false;
+  }
+
+  cancelPendingPush() {
+    this.pendingPushMeters = 0;
+    this.pendingIsBoss = false;
   }
 
   redactKeys(keys) {
@@ -197,9 +221,37 @@ export class ImpactDirector {
       return;
     }
 
-    // Follow-up gift while previous strike is in rebound follow-through
+    // Follow-up gift while previous strike is in rebound: queue next visible strike (or coalesce into queuedStrike)
     if (this.activeStrike && this.activeStrike.contacted) {
-      this._applyFollowUpStrike(ev, drop, tier, isBoss, engine);
+      if (!this.queuedStrike) {
+        this.queuedStrike = {
+          timer: 0,
+          contactTime: tier === 4 ? 0.22 : 0.17,
+          doneTime: tier === 4 ? 0.72 : 0.58,
+          contacted: false,
+          tier,
+          totalCount: count,
+          totalDrop: drop,
+          isBoss,
+          isBig: ev.effect === 'sabotage_big',
+          isHazard: Boolean(ev.isHazard),
+          nickname: ev.nickname || 'İzleyici',
+          avatarUrl: ev.avatar_url || '',
+          userId: ev.user_id || 'anon',
+        };
+      } else {
+        this.queuedStrike.totalCount += count;
+        this.queuedStrike.totalDrop += drop;
+        this.queuedStrike.isBoss = this.queuedStrike.isBoss || isBoss;
+        this.queuedStrike.isBig = this.queuedStrike.isBig || ev.effect === 'sabotage_big';
+        this.queuedStrike.isHazard = this.queuedStrike.isHazard && Boolean(ev.isHazard);
+        if (!ev.isHazard || this.queuedStrike.isHazard) {
+          this.queuedStrike.nickname = ev.nickname || this.queuedStrike.nickname;
+          this.queuedStrike.avatarUrl = ev.avatar_url || this.queuedStrike.avatarUrl;
+          this.queuedStrike.userId = ev.user_id || this.queuedStrike.userId;
+        }
+        this.queuedStrike.tier = Math.max(this.queuedStrike.tier, tier);
+      }
       return;
     }
 
@@ -255,24 +307,28 @@ export class ImpactDirector {
 
   resolveInstant(engine) {
     if (engine.runner.state === 'CELEBRATE') {
-      this.activeStrike = null;
-      this.pendingPushMeters = 0;
-      this.weaponRoot.visible = false;
-      this.targetRing.visible = false;
+      this.clearActiveStrikes();
       return;
     }
     if (this.activeStrike && !this.activeStrike.contacted) {
       this._executeGuaranteedContact(this.activeStrike, engine);
       this.activeStrike.contacted = true;
     }
+    if (this.queuedStrike) {
+      this._executeGuaranteedContact(this.queuedStrike, engine);
+      this.queuedStrike = null;
+    }
     this.activeStrike = null;
     this.weaponRoot.visible = false;
     this.targetRing.visible = false;
     if (this.pendingPushMeters > 0) {
-      const floor = this.pendingFloorLimit;
+      const floor = this.pendingIsBoss
+        ? this.pendingFloorLimit
+        : Math.max(this.pendingFloorLimit, engine.checkpointMeters || 0);
       const before = engine.runner.meters;
       engine.runner.meters = Math.max(floor, before - this.pendingPushMeters);
       this.pendingPushMeters = 0;
+      this.pendingIsBoss = false;
     }
   }
 
@@ -286,18 +342,18 @@ export class ImpactDirector {
     this.pfpMat.map = st.isHazard
       ? this.pfpCache.defaultTexture
       : this.pfpCache.getTexture(st.avatarUrl, st.userId || st.nickname);
-    this.pfpSprite.position.set(0, st.tier >= 3 ? 4.4 : 2.9, 0);
+    this.pfpSprite.position.set(0, st.tier >= 3 ? 3.25 : st.tier === 2 ? 3.05 : 1.55, 0);
 
     this.targetRing.visible = true;
     this.targetRing.position.set(runner.root.position.x, 0.06, rz);
-    this.targetRing.scale.setScalar(1.5 - prog * 0.45);
+    this.targetRing.scale.setScalar(1.42 - prog * 0.42);
     this.ringMat.color.set(st.tier === 4 ? '#fbbf24' : st.tier === 2 ? '#38bdf8' : '#ff3b7f');
-    this.weaponRoot.scale.setScalar(1.38);
+    this.weaponRoot.scale.setScalar(1.12);
 
     if (st.tier === 1) {
-      const xOff = -1.6 + prog * 1.45;
-      const zOff = -4.2 + prog * 3.4;
-      this.weaponRoot.position.set(runner.root.position.x + xOff, 1.55, rz + zOff);
+      const xOff = -1.85 + prog * 1.65;
+      const zOff = -3.2 + prog * 2.4;
+      this.weaponRoot.position.set(runner.root.position.x + xOff, 1.32, rz + zOff);
       this.weaponRoot.rotation.set(0, 0.35 * (1 - prog), 0);
     } else if (st.tier === 2 || st.tier === 3) {
       this.weaponRoot.position.set(runner.root.position.x - 0.5 * (1 - prog), 1.05, rz - 1.0);
@@ -320,23 +376,30 @@ export class ImpactDirector {
     }
 
     if (runner.state === 'CELEBRATE') {
-      this.pendingPushMeters = 0;
-      this.activeStrike = null;
-      this.weaponRoot.visible = false;
-      this.targetRing.visible = false;
+      this.clearActiveStrikes();
       return;
     }
 
     // Drain continuous guaranteed knockback stream
     if (this.pendingPushMeters > 0) {
+      const floor = this.pendingIsBoss
+        ? this.pendingFloorLimit
+        : Math.max(this.pendingFloorLimit, engine.checkpointMeters || 0);
       const vPush = Math.max(12, Math.min(48, 12 + 0.55 * this.pendingPushMeters));
       const step = Math.min(this.pendingPushMeters, vPush * dt);
-      const nextM = Math.max(this.pendingFloorLimit, runner.meters - step);
+      const nextM = Math.max(floor, runner.meters - step);
       runner.meters = nextM;
       this.pendingPushMeters -= step;
-      if (nextM <= this.pendingFloorLimit + 0.01) {
+      if (nextM <= floor + 0.01) {
         this.pendingPushMeters = 0;
+        this.pendingIsBoss = false;
       }
+    }
+
+    if (!this.activeStrike && this.queuedStrike) {
+      this.activeStrike = this.queuedStrike;
+      this.queuedStrike = null;
+      this._positionWindupWeapon(this.activeStrike, runner, rz, 0);
     }
 
     if (!this.activeStrike) {
@@ -359,12 +422,17 @@ export class ImpactDirector {
       }
     } else {
       const fadeP = Math.min(1, (st.timer - st.contactTime) / (st.doneTime - st.contactTime));
-      this.weaponRoot.position.set(runner.root.position.x, 1.45 + fadeP * 0.7, rz - 1.15);
-      this.weaponRoot.scale.setScalar(Math.max(0.01, 1.38 * (1 - fadeP * 0.55)));
+      this.weaponRoot.position.set(runner.root.position.x, 1.35 + fadeP * 0.65, rz - 1.05);
+      this.weaponRoot.scale.setScalar(Math.max(0.01, 1.12 * (1 - fadeP * 0.55)));
       if (st.timer >= st.doneTime) {
         this.activeStrike = null;
         this.weaponRoot.visible = false;
         this.weaponRoot.scale.setScalar(1);
+        if (this.queuedStrike) {
+          this.activeStrike = this.queuedStrike;
+          this.queuedStrike = null;
+          this._positionWindupWeapon(this.activeStrike, runner, rz, 0);
+        }
       }
     }
   }
@@ -418,6 +486,7 @@ export class ImpactDirector {
 
     // 100% GUARANTEED KNOCKBACK!
     this.pendingFloorLimit = floorLimit;
+    this.pendingIsBoss = this.pendingIsBoss || Boolean(st.isBoss);
     this.pendingPushMeters += actualLost;
     if (st.isBig) runner.freezeTimer = Math.max(runner.freezeTimer, 1.8);
 

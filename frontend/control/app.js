@@ -91,7 +91,7 @@
     fpsEl.classList.toggle("warn", (tel.fps || 0) < 50);
 
     $("tel-ms").textContent = `p95: ${Number(tel.p95_ms || 0).toFixed(1)}ms`;
-    $("tel-objects").textContent = `Kaya/Parç: ${tel.active_boulders || 0}/${tel.active_particles || 0}`;
+    $("tel-objects").textContent = `Engel/Parç: ${tel.active_boulders || 0}/${tel.active_particles || 0}`;
     const audioEl = $("tel-audio");
     audioEl.textContent = `Ses: ${tel.audio_state || "?"}`;
     audioEl.classList.toggle("ok", tel.audio_state === "running");
@@ -205,6 +205,10 @@
     }
 
     renderTelemetry(snap.telemetry, snap);
+
+    if (snap.lan_party_url && $("party-url-text")) {
+      $("party-url-text").textContent = snap.lan_party_url;
+    }
 
     if (snap.adapter_status) {
       renderAdapterStatus(snap.adapter_status);
@@ -798,7 +802,7 @@
       try {
         const cfg = await api(`/api/presets/${btn.dataset.preset}`, "POST");
         formDirty = false;
-        applyConfigToForm(cfg, true);
+        applyConfigToForm(cfg, true, "form");
         $("dirty-indicator").textContent = "Preset uygulandı";
         showToast(`⚡ Preset uygulandı: ${btn.textContent.trim()}`);
       } catch (err) {
@@ -812,7 +816,7 @@
       try {
         const cfg = await api(`/api/economy/${btn.dataset.economy}`, "POST");
         giftsDirty = false;
-        applyConfigToForm(cfg, true);
+        applyConfigToForm(cfg, true, "gifts");
         showToast(`💰 Ekonomi güncellendi: ${btn.textContent.trim()}`);
       } catch (err) {
         showToast(err.message);
@@ -824,7 +828,7 @@
     btn.addEventListener("click", async () => {
       try {
         const cfg = await api(`/api/teams/preset/${btn.dataset.team}`, "POST");
-        applyConfigToForm(cfg, true);
+        applyConfigToForm(cfg, false, "all");
         showToast(`⚔️ Takım modu: ${btn.textContent.trim()}`);
       } catch (err) {
         showToast(err.message);
@@ -841,11 +845,12 @@
       .value.split(",")
       .map((s) => s.trim())
       .filter(Boolean);
+    const serverCfg = await api("/api/config").catch(() => currentConfig);
     const nextCfg = {
-      ...currentConfig,
+      ...serverCfg,
       language: $("cfg-language").value,
       streamer_name: $("cfg-streamer").value.trim() || "Yayıncı",
-      cta_text: $("cfg-cta").value.trim() || currentConfig.cta_text,
+      cta_text: $("cfg-cta").value.trim() || serverCfg.cta_text,
       theme_override: $("cfg-theme").value,
       fx_quality: $("cfg-fx").value,
       uninterrupted_climb_seconds: Number($("cfg-climb-sec").value) || 150,
@@ -879,8 +884,8 @@
 
   $("btn-add-gift").addEventListener("click", () => {
     if (!currentConfig) return;
-    currentConfig.gift_rules = collectGiftRulesFromTable();
-    currentConfig.gift_rules.push({
+    const rules = collectGiftRulesFromTable();
+    rules.push({
       gift_name: "Yeni Hediye",
       display_label: "Yeni Hediye",
       icon: "🎁",
@@ -891,13 +896,14 @@
       gift_id: null,
     });
     giftsDirty = true;
-    renderGiftRulesTable(currentConfig.gift_rules);
+    renderGiftRulesTable(rules);
   });
 
   $("btn-save-gifts").addEventListener("click", async () => {
     if (!currentConfig) return;
     try {
-      const updated = { ...currentConfig, gift_rules: collectGiftRulesFromTable() };
+      const serverCfg = await api("/api/config").catch(() => currentConfig);
+      const updated = { ...serverCfg, gift_rules: collectGiftRulesFromTable() };
       const saved = await api("/api/config", "PUT", updated);
       giftsDirty = false;
       applyConfigToForm(saved, true, "gifts");
@@ -920,9 +926,10 @@
     }
   });
 
-  const partyUrl = `${window.location.origin}/play`;
-  if ($("party-url-text")) $("party-url-text").textContent = partyUrl;
+  const fallbackPartyUrl = `${window.location.origin}/play`;
+  if ($("party-url-text")) $("party-url-text").textContent = fallbackPartyUrl;
   $("btn-copy-party").addEventListener("click", async () => {
+    const partyUrl = ($("party-url-text")?.textContent || fallbackPartyUrl).trim();
     try {
       await navigator.clipboard.writeText(partyUrl);
       showToast(`📋 Parti Modu URL kopyalandı: ${partyUrl}`);

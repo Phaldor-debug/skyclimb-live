@@ -16,7 +16,7 @@
     <div class="telemetry-strip">
       <span class="tel-pill" id="tel-fps">FPS: —</span>
       <span class="tel-pill" id="tel-ms">p95: —</span>
-      <span class="tel-pill" id="tel-objects">Kaya/Parç: 0/0</span>
+      <span class="tel-pill" id="tel-objects">Engel/Parç: 0/0</span>
       <span class="tel-pill" id="tel-rtt">RTT: —</span>
       <span class="tel-pill" id="tel-lease">OBS: Bekleniyor</span>
       <span class="tel-pill" id="tel-audio">Ses: —</span>
@@ -28,7 +28,7 @@
       <button id="btn-mic-afk" class="btn btn-outline btn-sm" title="Canlı yayında sessiz kalınca uyarır">🎤 Mik: KAPALI</button>
       <a href="/play" target="_blank" class="btn btn-outline btn-sm">🎉 Parti</a>
       <button id="btn-copy-obs" class="btn btn-outline btn-sm">📋 OBS URL</button>
-      <a href="/" target="_blank" class="btn btn-primary btn-sm">📺 Tam Ekran</a>
+      <a href="/?preview=1" target="_blank" class="btn btn-primary btn-sm" title="Önizleme modunda açar; OBS primary bağlantısını çalmaz">📺 Ön İzleme</a>
     </div>
   </header>
 
@@ -168,7 +168,7 @@
       <div id="rtab-stats" class="rtab-body">
         <div class="stats-grid">
           <div class="stat-card">
-            <div class="stat-label">Yükseklik / Kule</div>
+            <div class="stat-label">Mesafe / Parkur</div>
             <div id="stat-meters" class="stat-val">0.0 m • #1</div>
           </div>
           <div class="stat-card">
@@ -285,13 +285,13 @@
 
           <div class="two-col">
             <label class="field">
-              <span>Biyom Teması</span>
+              <span>Parkur Bölge Teması</span>
               <select id="cfg-theme">
-                <option value="auto">Otomatik (İrtifaya Göre 4 Biyom)</option>
-                <option value="foundry">Demir Döküm (0–25m)</option>
-                <option value="skyline">Neon Şehir (25–50m)</option>
-                <option value="storm">Fırtına Bulutu (50–75m)</option>
-                <option value="orbital">Yörünge Zirvesi (75–100m)</option>
+                <option value="auto">Otomatik (Mesafeye Göre 4 Bölge)</option>
+                <option value="foundry">☀️ Güneşli Parkur (0–25m)</option>
+                <option value="skyline">🍬 Şeker Köprüsü (25–50m)</option>
+                <option value="storm">☁️ Bulut Tüneli (50–75m)</option>
+                <option value="orbital">👑 Altın Zafer Arenası (75–100m)</option>
               </select>
             </label>
             <label class="field">

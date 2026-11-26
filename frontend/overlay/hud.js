@@ -10,6 +10,7 @@
 (function () {
   const { clamp, lerp, graphemeTruncate } = window.SkyClimbUtils;
   const { getStrings } = window.SkyClimbI18n;
+  const STRINGS_TR_FALLBACK = "🌹 DÜŞÜR  •  🍩 ROKET  •  💎 ASANSÖR  •  🌌 DEPREM";
 
   class HUDRenderer {
     constructor(W, H, safeBox, towerLeft, towerRight) {
@@ -134,31 +135,38 @@
       ctx.textBaseline = "middle";
       ctx.fillText(`${tr.tower} #${towerLevel}`, this.SAFE.left + 63, 235);
 
+      const customCta = (config.cta_text || "").trim();
+      const defaultTrCta = STRINGS_TR_FALLBACK;
       const ctaStr =
-        config.language === "tr" && config.cta_text
-          ? config.cta_text
+        customCta && (config.language === "tr" || customCta !== defaultTrCta)
+          ? customCta
           : tr.defaultCta;
       ctx.fillStyle = "#f8fafc";
       ctx.font = "800 18px Segoe UI, sans-serif";
       ctx.textAlign = "left";
-      ctx.fillText(graphemeTruncate(ctaStr, 48), this.SAFE.left + 132, 236);
+      ctx.fillText(
+        graphemeTruncate(ctaStr, 48),
+        this.SAFE.left + 132,
+        236,
+        this.SAFE.right - this.SAFE.left - 144
+      );
 
-      // 2. Nemesis Throne (Left) + 74px Odometer (Center) + Savior Crown (Right) (y: 260..336)
+      // 2. Nemesis Throne (Left) + 62px Odometer (Center) + Savior Crown (Right) (y: 260..339)
       const nemesisEntry = pinnedRival
         ? { username: pinnedRival, nickname: pinnedRival, avatar_url: "", total_coins: saboteurs[0]?.total_coins || 0 }
         : saboteurs[0];
-      this._renderThroneCard(ctx, this.SAFE.left, 260, 244, 76, tr.nemesis, tr.emptyNemesis, nemesisEntry, "#ff3b7f", "#3b0a1e", avatars, true);
-      this._renderThroneCard(ctx, this.SAFE.right - 244, 260, 244, 76, tr.savior, tr.emptySavior, saviors[0], "#10b981", "#063b2a", avatars, false);
+      this._renderThroneCard(ctx, this.SAFE.left, 260, 240, 76, tr.nemesis, tr.emptyNemesis, nemesisEntry, "#ff3b7f", "#3b0a1e", avatars, true);
+      this._renderThroneCard(ctx, this.SAFE.right - 240, 260, 240, 76, tr.savior, tr.emptySavior, saviors[0], "#10b981", "#063b2a", avatars, false);
 
-      // Center Odometer
+      // Center Odometer (y: 285 so sub-pill at y: 315..339 never collides!)
       const hasPreviewHit = previewDropMeters > 0.1;
-      const pulse = isDanger || hasPreviewHit ? 1 + Math.sin(elapsed * 10) * 0.05 : 1;
+      const pulse = isDanger || hasPreviewHit ? 1 + Math.sin(elapsed * 10) * 0.045 : 1;
       ctx.save();
-      ctx.translate(this.safeCenter, 294);
+      ctx.translate(this.safeCenter, 285);
       ctx.scale(pulse, pulse);
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.font = "900 72px Segoe UI, sans-serif";
+      ctx.font = "900 62px Segoe UI, sans-serif";
       const mText = `${meters.toFixed(1)}m`;
       ctx.strokeStyle = "#050814";
       ctx.lineWidth = 8;
@@ -167,35 +175,38 @@
       ctx.fillText(mText, 0, 0);
       ctx.restore();
 
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
+      // Compact High-Contrast Sub-Line Pill (y: 315..339)
+      let subTxt = "";
+      let subColor = "#cbd5e1";
       if (shieldHp > 0.1) {
-        ctx.fillStyle = "#38bdf8";
-        ctx.font = "900 18px Segoe UI, sans-serif";
-        ctx.fillText(
-          tr.shieldHp.replace("{hp}", Math.ceil(shieldHp)).replace("{max}", Math.ceil(shieldMaxHp)),
-          this.safeCenter,
-          332
-        );
+        subColor = "#38bdf8";
+        subTxt = tr.shieldHp.replace("{hp}", Math.ceil(shieldHp)).replace("{max}", Math.ceil(shieldMaxHp));
       } else if (hasPreviewHit) {
-        ctx.fillStyle = "#fbbf24";
-        ctx.font = "900 18px Segoe UI, sans-serif";
-        ctx.fillText(tr.guaranteedHit.replace("{m}", previewDropMeters.toFixed(1)), this.safeCenter, 332);
+        subColor = "#fbbf24";
+        subTxt = tr.guaranteedHit.replace("{m}", previewDropMeters.toFixed(1));
       } else if (comboCount >= 2) {
-        ctx.fillStyle = "#fbbf24";
-        ctx.font = "900 18px Segoe UI, sans-serif";
-        ctx.fillText(tr.combo.replace("{n}", comboCount), this.safeCenter, 332);
+        subColor = "#fbbf24";
+        subTxt = tr.combo.replace("{n}", comboCount);
       } else if (isDanger) {
         const rem = Math.max(0.5, maxM - meters).toFixed(1);
-        ctx.fillStyle = "#fbbf24";
-        ctx.font = "900 18px Segoe UI, sans-serif";
-        ctx.fillText(tr.danger.replace("{rem}", rem), this.safeCenter, 332);
+        subColor = "#fbbf24";
+        subTxt = tr.danger.replace("{rem}", rem);
       } else {
-        const bName = tr.biomes[biomeState.idx] || "TOWER";
-        ctx.fillStyle = "#cbd5e1";
-        ctx.font = "800 16px Segoe UI, sans-serif";
-        ctx.fillText(`${bName} • ${tr.record} ${Math.floor(highestMeters)}m`, this.safeCenter, 332);
+        const bName = tr.biomes[biomeState.idx] || "PARKUR";
+        subTxt = `${bName} • ${tr.record} ${Math.floor(highestMeters)}m`;
       }
+
+      ctx.save();
+      ctx.fillStyle = "rgba(8, 12, 26, 0.78)";
+      ctx.beginPath();
+      ctx.roundRect(this.safeCenter - 160, 315, 320, 24, 12);
+      ctx.fill();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = subColor;
+      ctx.font = "900 15px Segoe UI, sans-serif";
+      ctx.fillText(subTxt, this.safeCenter, 327, 304);
+      ctx.restore();
 
       // 3. Full-Width Like Turbo Fever Bar (y: 344..368)
       const barX = this.SAFE.left;
@@ -473,16 +484,26 @@
     }
 
     _renderAltitudeRuler(ctx, meters, highest, cp, maxM, cpInterval, lastFall) {
-      const rx = 40;
+      const rx = 42;
       const topY = 510;
       const h = 710;
       const botY = topY + h;
+
+      // Dark translucent pill backdrop so labels stay readable against daylight skies
+      ctx.save();
+      ctx.fillStyle = "rgba(8, 12, 26, 0.62)";
+      ctx.beginPath();
+      ctx.roundRect(24, topY - 14, 92, h + 28, 16);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
 
       const segH = h / 4;
       const colors = ["#fbbf24", "#38bdf8", "#00f0ff", "#ff6b35"];
       for (let i = 0; i < 4; i++) {
         ctx.fillStyle = colors[i];
-        ctx.globalAlpha = 0.35;
+        ctx.globalAlpha = 0.72;
         ctx.fillRect(rx, topY + i * segH, 10, segH - 2);
       }
       ctx.globalAlpha = 1;
@@ -494,29 +515,33 @@
       ctx.textBaseline = "middle";
       for (let cm = cpInterval; cm < maxM; cm += cpInterval) {
         const cy = toY(cm);
-        ctx.fillStyle = cp >= cm ? "#10b981" : "#94a3b8";
+        ctx.fillStyle = cp >= cm ? "#10b981" : "#e2e8f0";
         ctx.fillRect(rx - 4, cy - 1, 16, 3);
-        ctx.fillText(`${cm}m`, rx + 14, cy);
+        ctx.fillText(`${cm}m`, rx + 15, cy);
       }
 
       ctx.font = "800 12px Segoe UI, sans-serif";
+      const hiY = highest > 5 ? toY(highest) : -999;
       if (highest > 5) {
         ctx.fillStyle = "#fbbf24";
-        ctx.fillText(`🏁${Math.floor(highest)}`, rx + 14, toY(highest));
+        ctx.fillText(`🏁${Math.floor(highest)}`, rx + 15, hiY);
       }
       if (lastFall && lastFall.meters > 3) {
+        let fallY = toY(lastFall.meters);
+        if (Math.abs(fallY - hiY) < 16) fallY += 16;
         ctx.fillStyle = "#ff3b7f";
-        ctx.fillText(`💀${Math.floor(lastFall.meters)}`, rx + 14, toY(lastFall.meters));
+        ctx.fillText(`💀${Math.floor(lastFall.meters)}`, rx + 15, fallY);
       }
 
       const curY = toY(meters);
       ctx.fillStyle = "#ffffff";
       ctx.beginPath();
-      ctx.moveTo(rx - 10, curY);
-      ctx.lineTo(rx + 3, curY - 8);
-      ctx.lineTo(rx + 3, curY + 8);
+      ctx.moveTo(rx - 12, curY);
+      ctx.lineTo(rx + 4, curY - 8);
+      ctx.lineTo(rx + 4, curY + 8);
       ctx.closePath();
       ctx.fill();
+      ctx.restore();
     }
 
     _renderCelebrateOverlay(ctx, towerLevel, saboteurs, saviors, timer, maxM, tr) {

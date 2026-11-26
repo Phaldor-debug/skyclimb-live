@@ -352,6 +352,7 @@ class SessionSnapshot(BaseModel):
     saviors: list[LeaderboardEntry] = Field(default_factory=list)
     recent_events: list[NormalizedEvent] = Field(default_factory=list)
     adapter_status: AdapterStatus = Field(default_factory=AdapterStatus)
+    lan_party_url: str = ""
 
 
 class MockEventRequest(BaseModel):

@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import socket
 import time
 from typing import Optional
 
@@ -77,6 +78,18 @@ async def require_local_admin(request: Request) -> None:
         )
 
 
+def _detect_lan_ip() -> str:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return ip
+    except OSError:
+        pass
+    return "127.0.0.1"
+
+
 class AppRuntime:
     """Holds shared application singletons for clean testing and lifecycle management."""
 
@@ -86,7 +99,11 @@ class AppRuntime:
         session_path: Optional[Path] = None,
     ) -> None:
         self.config_store = ConfigStore(config_path)
-        resolved_session = session_path or (config_path.parent / "session_state.json")
+        resolved_session = (
+            session_path
+            if session_path is not None
+            else (SESSION_PATH if config_path == CONFIG_PATH else config_path.parent / "session_state.json")
+        )
         self.session_store = SessionStore(resolved_session)
         self.state = StateManager(self.config_store, session_store=self.session_store)
         self.bus = EventBus()
@@ -97,6 +114,7 @@ class AppRuntime:
         self.primary_ws: Optional[WebSocket] = None
         self.overlay_roles: dict[WebSocket, str] = {}
         self._party_cooldowns: dict[str, float] = {}
+        self.lan_ip: str = _detect_lan_ip()
 
     async def handle_event(self, event: NormalizedEvent) -> Optional[NormalizedEvent]:
         enriched = self.state.record_event(event)
@@ -107,7 +125,7 @@ class AppRuntime:
 
     async def handle_status(self, status: AdapterStatus) -> None:
         self.state.set_adapter_status(status)
-        await self.bus.broadcast_control("adapter_status", status.model_dump(mode="json"))
+        await self.bus.broadcast_all("adapter_status", status.model_dump(mode="json"))
 
     async def register_overlay_role(self, ws: WebSocket, requested_role: str) -> bool:
         async with self._lease_lock:
@@ -120,7 +138,10 @@ class AppRuntime:
             self.state.set_overlay_lease_info(
                 self.primary_ws is not None, len(self.overlay_roles)
             )
-            return is_primary
+        await self.bus.broadcast_control(
+            "state_snapshot", self.state.get_snapshot().model_dump(mode="json")
+        )
+        return is_primary
 
     async def unregister_overlay_role(self, ws: WebSocket) -> Optional[WebSocket]:
         promoted: Optional[WebSocket] = None
@@ -143,6 +164,9 @@ class AppRuntime:
                 )
             except Exception:
                 pass
+        await self.bus.broadcast_control(
+            "state_snapshot", self.state.get_snapshot().model_dump(mode="json")
+        )
         return promoted
 
     async def switch_adapter(self, cfg: AdapterConfig) -> AdapterStatus:
@@ -205,7 +229,7 @@ def create_app(
             await runtime.adapter.stop()
         await runtime.avatar_proxy.shutdown()
 
-    app = FastAPI(title="SkyClimb Sabotaj Kulesi", version="3.0.0", lifespan=lifespan)
+    app = FastAPI(title="SkyClimb V4 3D — Engel Koşusu", version="4.0.0", lifespan=lifespan)
     app.state.runtime = runtime
 
     @app.get("/favicon.ico")
@@ -218,15 +242,21 @@ def create_app(
 
     @app.get("/health")
     async def health() -> dict[str, str]:
-        return {"status": "ok", "version": "3.0.0"}
+        return {"status": "ok", "version": "4.0.0"}
 
-    @app.get("/api/state")
-    async def get_state() -> dict:
-        return runtime.state.get_snapshot().model_dump(mode="json")
+    @app.get("/api/state", dependencies=[Depends(require_local_admin)])
+    async def get_state(request: Request) -> dict:
+        snap = runtime.state.get_snapshot()
+        snap.lan_party_url = f"http://{runtime.lan_ip}:{request.url.port or 8000}/play"
+        return snap.model_dump(mode="json")
 
-    @app.get("/api/config")
+    @app.get("/api/config", dependencies=[Depends(require_local_admin)])
     async def get_config() -> dict:
         return runtime.config_store.get().model_dump(mode="json")
+
+    @app.get("/api/party/info")
+    async def get_party_info() -> dict:
+        return runtime.config_store.get().team_mode.model_dump(mode="json")
 
     @app.put("/api/config", dependencies=[Depends(require_local_admin)])
     async def update_config(cfg: GameConfig) -> dict:
@@ -316,22 +346,23 @@ def create_app(
         keys = runtime.state.apply_moderation(act, req.user_id, req.username)
         snap = runtime.state.get_snapshot().model_dump(mode="json")
         await runtime.bus.broadcast_control("state_snapshot", snap)
-        await runtime.bus.broadcast_overlay(
-            "moderation_redact",
-            {
-                "keys": keys,
-                "action": act,
-                "saboteurs": snap["saboteurs"],
-                "saviors": snap["saviors"],
-                "scars": snap["scars"],
-                "last_fall": snap["last_fall"],
-                "pinned_rival": snap["pinned_rival"],
-            },
-        )
+        if act in ("ban", "shadow_mute", "veto"):
+            await runtime.bus.broadcast_overlay(
+                "moderation_redact",
+                {
+                    "keys": keys,
+                    "action": act,
+                    "saboteurs": snap["saboteurs"],
+                    "saviors": snap["saviors"],
+                    "scars": snap["scars"],
+                    "last_fall": snap["last_fall"],
+                    "pinned_rival": snap["pinned_rival"],
+                },
+            )
         return {"ok": True, "action": act, "snapshot": snap}
 
     @app.post("/api/party/action")
-    async def party_action(req: PartyActionRequest) -> dict:
+    async def party_action(req: PartyActionRequest, request: Request) -> dict:
         cfg = runtime.config_store.get()
         if not isinstance(runtime.adapter, MockAdapter) and not cfg.allow_party_while_live:
             raise HTTPException(
@@ -344,11 +375,13 @@ def create_app(
 
         nick = (req.nickname or "Parti Oyuncusu").strip()[:24] or "Parti Oyuncusu"
         uid = f"party_{nick.lower()}"
+        client_ip = request.client.host if request.client else "unknown"
         now = time.monotonic()
-        last_ts = runtime._party_cooldowns.get(f"{uid}:{act}", 0.0)
+        rate_key = f"{client_ip}:{act}"
+        last_ts = runtime._party_cooldowns.get(rate_key, 0.0)
         if (now - last_ts) < 0.8:
             raise HTTPException(status_code=429, detail="Çok hızlı! 1 saniye bekleyin.")
-        runtime._party_cooldowns[f"{uid}:{act}"] = now
+        runtime._party_cooldowns[rate_key] = now
         if len(runtime._party_cooldowns) > 500:
             runtime._party_cooldowns.pop(next(iter(runtime._party_cooldowns)))
 
@@ -384,9 +417,9 @@ def create_app(
         checks = [
             PreflightCheck(
                 key="server",
-                label="SkyClimb V3 Sunucusu",
+                label="SkyClimb V4 3D Sunucusu",
                 ok=True,
-                detail="FastAPI + Çökme Kurtarma aktif",
+                detail="FastAPI + WebGL2 + Çökme Kurtarma aktif",
             ),
             PreflightCheck(
                 key="primary_overlay",
@@ -644,6 +677,8 @@ def create_app(
                 elif mtype == "progress_sync":
                     if runtime.primary_ws is websocket:
                         try:
+                            prev_level = runtime.state.tower_level
+                            prev_wins = runtime.state.wins_count
                             sync = ProgressSyncPayload.model_validate(msg.get("data") or {})
                             accepted, epoch_mismatch = runtime.state.sync_progress(sync)
                             if epoch_mismatch:
@@ -663,6 +698,14 @@ def create_app(
                                 for hl in added_hls:
                                     await runtime.bus.broadcast_control(
                                         "highlight_added", hl.model_dump(mode="json")
+                                    )
+                                if (
+                                    runtime.state.tower_level != prev_level
+                                    or runtime.state.wins_count != prev_wins
+                                ):
+                                    await runtime.bus.broadcast_control(
+                                        "state_snapshot",
+                                        runtime.state.get_snapshot().model_dump(mode="json"),
                                     )
                         except ValidationError:
                             pass

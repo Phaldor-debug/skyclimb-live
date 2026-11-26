@@ -6,10 +6,10 @@
 
   const STRINGS = {
     tr: {
-      tower: "KULE",
+      tower: "PARKUR",
       target: "HEDEF",
       record: "REKOR",
-      danger: "⚠️ ZİRVEYE {rem}m KALDI!",
+      danger: "⚠️ BİTİŞE {rem}m KALDI!",
       combo: "🔥 {n}x SABOTAJ KOMBOSU!",
       feverNormal: "❤️ BEĞENİ TURBO BAR • %{pct}",
       feverTurbo: "⚡ TURBO HIZ (1.5x) • %{pct}",
@@ -18,24 +18,24 @@
       savior: "🛡️ KURTARICI",
       emptyNemesis: "🌹 1 Gül = Taht!",
       emptySavior: "🍩 Donut = Kalkan!",
-      victory: "🏆 {max}m ZİRVE TAMAMLANDI! 🏆",
-      nextTower: "Kule #{n} başlıyor ({s}sn)...",
+      victory: "🏆 {max}m PARKUR TAMAMLANDI! 🏆",
+      nextTower: "Parkur #{n} başlıyor ({s}sn)...",
       mvpSab: "😈 MVP SABOTAJCI",
       mvpSav: "🚀 MVP KURTARICI",
       paused: "⏸️ OYUN DURAKLATILDI",
       simWatermark: "🧪 SİMÜLASYON",
       defaultCta: "🌹 DÜŞÜR  •  🍩 ROKET  •  💎 ASANSÖR  •  🌌 DEPREM",
-      biomes: ["GÜNEŞLİ PARKUR", "ŞEKER ŞEHİR", "BULUT KÖPRÜSÜ", "ALTIN ZİRVE"],
-      freePush: "💬 !it ile SİS/TAŞ!",
+      biomes: ["GÜNEŞLİ PARKUR", "ŞEKER KÖPRÜSÜ", "BULUT TÜNELİ", "ALTIN ARENA"],
+      freePush: "💬 !it ile İT!",
       freeHop: "💬 !tut ile +DESTEK!",
       shieldHp: "🛡️ KALKAN HP: {hp}m / {max}m",
       guaranteedHit: "💥 GARANTİ VURUŞ: -{m}m!",
     },
     en: {
-      tower: "TOWER",
+      tower: "COURSE",
       target: "GOAL",
       record: "BEST",
-      danger: "⚠️ ONLY {rem}m TO SUMMIT!",
+      danger: "⚠️ ONLY {rem}m TO FINISH!",
       combo: "🔥 {n}x SABOTAGE COMBO!",
       feverNormal: "❤️ LIKE TURBO BAR • {pct}%",
       feverTurbo: "⚡ TURBO SPEED (1.5x) • {pct}%",
@@ -44,24 +44,24 @@
       savior: "🛡️ TOP SAVIOR",
       emptyNemesis: "🌹 1 Rose = Throne!",
       emptySavior: "🍩 Donut = Shield!",
-      victory: "🏆 {max}m SUMMIT CLEARED! 🏆",
-      nextTower: "Tower #{n} starting ({s}s)...",
+      victory: "🏆 {max}m COURSE CLEARED! 🏆",
+      nextTower: "Course #{n} starting ({s}s)...",
       mvpSab: "😈 MVP SABOTEUR",
       mvpSav: "🚀 MVP SAVIOR",
       paused: "⏸️ GAME PAUSED",
       simWatermark: "🧪 SIMULATION",
       defaultCta: "🌹 DROP  •  🍩 ROCKET  •  💎 LIFT  •  🌌 BOSS",
-      biomes: ["SUNNY TRACK", "CANDY CITY", "CLOUD BRIDGE", "GOLDEN CROWN"],
+      biomes: ["SUNNY TRACK", "CANDY BRIDGE", "CLOUD TUNNEL", "GOLDEN ARENA"],
       freePush: "💬 Type !push!",
       freeHop: "💬 Type !jump!",
       shieldHp: "🛡️ SHIELD HP: {hp}m / {max}m",
       guaranteedHit: "💥 LOCKED HIT: -{m}m!",
     },
     icon: {
-      tower: "🏔️",
+      tower: "🏃",
       target: "🎯",
       record: "🏁",
-      danger: "⚠️ {rem}m ⬆️",
+      danger: "⚠️ {rem}m 🏁",
       combo: "🔥 x{n}",
       feverNormal: "❤️ {pct}%",
       feverTurbo: "⚡ 1.5x • {pct}%",
@@ -71,13 +71,13 @@
       emptyNemesis: "🌹 ➜ 👑",
       emptySavior: "🍩 ➜ 🛡️",
       victory: "🏆 {max}m 👑",
-      nextTower: "🏔️ #{n} ({s}s)",
+      nextTower: "🏃 #{n} ({s}s)",
       mvpSab: "😈 MVP",
       mvpSav: "🚀 MVP",
       paused: "⏸️",
       simWatermark: "🧪 SIM",
       defaultCta: "🌹=💥  •  🍩=🚀  •  💎=⬆️  •  🌌=🌋",
-      biomes: ["🏭", "🌆", "⛈️", "🌌"],
+      biomes: ["☀️", "🍬", "☁️", "👑"],
       freePush: "💬 !push",
       freeHop: "💬 !jump",
       shieldHp: "🛡️ {hp}/{max}m",
@@ -140,8 +140,8 @@
               ? ["😰😰⬆️", "🙏🌹❌"]
               : ["😎🏔️", "🥱💤", "🚀🔥"]
             : m >= 80
-            ? [`${m}m! SAKIN GÜL ATMA 😰`, "Zirveye az kaldı!!", "Ellerim titriyor 😭"]
-            : ["Beni düşürebilen çıkmadı 😎", `${streamer} uyudun mu? 🥱`, "Çok kolay bu kule!"];
+            ? [`${m}m! SAKIN GÜL ATMA 😰`, "Bitişe az kaldı!!", "Bacaklarım titriyor 😭"]
+            : ["Beni düşürebilen çıkmadı 😎", `${streamer} uyudun mu? 🥱`, "Çok kolay bu parkur!"];
         const line = pool[this.idleIdx % pool.length];
         this.idleIdx++;
         this.say(line, {
@@ -191,10 +191,10 @@
             : `Hoş geldin @${cleanNick}! 👋`,
         victory:
           lang === "en"
-            ? "KING OF THE TOWER 👑"
+            ? "KING OF THE COURSE 👑"
             : lang === "icon"
             ? "👑🏆🔥"
-            : "ZİRVE BENİM!! 👑🔥",
+            : "PARKUR BENİM!! 👑🔥",
       };
       const text = lineMap[kind];
       if (!text) return;

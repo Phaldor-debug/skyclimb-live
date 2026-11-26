@@ -24,11 +24,14 @@ def test_rest_endpoints_v3_lease_epoch_moderation_party_preflight(tmp_path: Path
         # Health + Favicon + Mobile Party page
         r = client.get("/health")
         assert r.status_code == 200
-        assert r.json()["version"] == "3.0.0"
+        assert r.json()["version"] == "4.0.0"
 
         play_page = client.get("/play")
         assert play_page.status_code == 200
         assert "SkyClimb" in play_page.text
+        party_info = client.get("/api/party/info")
+        assert party_info.status_code == 200
+        assert "enabled" in party_info.json()
 
         overlay_3d = client.get("/")
         assert overlay_3d.status_code == 200
@@ -319,3 +322,21 @@ def test_rest_endpoints_v3_lease_epoch_moderation_party_preflight(tmp_path: Path
         )
         assert veto_res.status_code == 200
         assert len(veto_res.json()["snapshot"]["scars"]) == 0
+
+        # Overlay WS receives adapter_status changes and NEVER receives moderation_redact on unban
+        with client.websocket_connect("/ws/overlay?role=primary") as ws_ov:
+            assert ws_ov.receive_json()["msg_type"] == "config_update"
+            assert ws_ov.receive_json()["msg_type"] == "state_snapshot"
+            assert ws_ov.receive_json()["msg_type"] == "lease_update"
+
+            unban_res = client.post(
+                "/api/moderation/action",
+                json={"action": "unban", "user_id": "ayse", "username": "ayse"},
+            )
+            assert unban_res.status_code == 200
+
+            client.post("/api/mock/demo", json={"enabled": True})
+            next_msg = ws_ov.receive_json()
+            assert next_msg["msg_type"] == "adapter_status"
+            assert next_msg["data"]["demo_enabled"] is True
+            client.post("/api/mock/demo", json={"enabled": False})

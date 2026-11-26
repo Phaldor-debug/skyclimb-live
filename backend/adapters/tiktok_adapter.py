@@ -24,16 +24,22 @@ def _extract_user_fields(user: Any) -> tuple[str, str, str, str]:
     raw_avatar = ""
     avatar_model = getattr(user, "avatar_thumb", None) or getattr(user, "avatar_medium", None)
     if avatar_model is not None:
-        urls = getattr(avatar_model, "url_list", None) or []
-        if urls:
-            raw_avatar = str(urls[0])
+        urls = [str(u) for u in (getattr(avatar_model, "url_list", None) or []) if u]
+        for u in urls:
+            lu = u.lower().split("?", 1)[0]
+            if lu.endswith((".jpeg", ".jpg", ".png", ".webp")):
+                raw_avatar = u
+                break
+        if not raw_avatar and urls:
+            non_heic = [u for u in urls if ".heic" not in u.lower()]
+            raw_avatar = non_heic[0] if non_heic else urls[0]
     return uid, username, nickname, build_proxy_avatar_url(raw_avatar, username)
 
 
 class TikTokLiveAdapter(BaseAdapter):
     """Connects directly to a live TikTok broadcast via TikTokLive v7 + watchdog supervisor."""
 
-    WATCHDOG_SECONDS = 180.0
+    WATCHDOG_SECONDS = 600.0
 
     def __init__(
         self,
@@ -87,7 +93,20 @@ class TikTokLiveAdapter(BaseAdapter):
         try:
             from TikTokLive import TikTokLiveClient
             from TikTokLive.client.web.web_settings import WebDefaults
-            from TikTokLive.events import CommentEvent, ConnectEvent, DisconnectEvent, FollowEvent, GiftEvent, LikeEvent
+            from TikTokLive.events import (
+                CommentEvent,
+                ConnectEvent,
+                DisconnectEvent,
+                FollowEvent,
+                GiftEvent,
+                JoinEvent,
+                LikeEvent,
+                ShareEvent,
+            )
+            try:
+                from TikTokLive.events import RoomUserSeqEvent
+            except ImportError:
+                RoomUserSeqEvent = None
         except Exception as exc:
             self._state = "error"
             self._detail = f"TikTokLive kütüphanesi yüklenemedi: {exc}"
@@ -214,12 +233,49 @@ class TikTokLiveAdapter(BaseAdapter):
                     )
                 )
 
+            async def on_share(ev: ShareEvent) -> None:
+                nonlocal last_activity
+                last_activity = time.monotonic()
+                self._last_event_at = time.time()
+                uid, uname, nick, avatar = _extract_user_fields(ev.user)
+                await self.on_event(
+                    NormalizedEvent(
+                        type=EventType.SHARE,
+                        user_id=uid,
+                        username=uname,
+                        nickname=nick,
+                        avatar_url=avatar,
+                    )
+                )
+
+            async def on_join(ev: JoinEvent) -> None:
+                nonlocal last_activity
+                last_activity = time.monotonic()
+                uid, uname, nick, avatar = _extract_user_fields(ev.user)
+                await self.on_event(
+                    NormalizedEvent(
+                        type=EventType.JOIN,
+                        user_id=uid,
+                        username=uname,
+                        nickname=nick,
+                        avatar_url=avatar,
+                    )
+                )
+
+            async def on_room_heartbeat(_ev: Any) -> None:
+                nonlocal last_activity
+                last_activity = time.monotonic()
+
             client.add_listener(ConnectEvent, on_connect)
             client.add_listener(DisconnectEvent, on_disconnect)
             client.add_listener(GiftEvent, on_gift)
             client.add_listener(LikeEvent, on_like)
             client.add_listener(CommentEvent, on_comment)
             client.add_listener(FollowEvent, on_follow)
+            client.add_listener(ShareEvent, on_share)
+            client.add_listener(JoinEvent, on_join)
+            if RoomUserSeqEvent is not None:
+                client.add_listener(RoomUserSeqEvent, on_room_heartbeat)
 
             connect_task: Optional[asyncio.Task[Any]] = None
             try:
@@ -233,7 +289,7 @@ class TikTokLiveAdapter(BaseAdapter):
                     if self._connected and (time.monotonic() - last_activity) > self.WATCHDOG_SECONDS:
                         self._connected = False
                         self._state = "reconnecting"
-                        self._detail = "3 dk sessizlik algılandı, bağlantı tazeleniyor..."
+                        self._detail = "10 dk sessizlik algılandı, bağlantı tazeleniyor..."
                         await self.on_status(self.status())
                         break
 

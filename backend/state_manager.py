@@ -330,7 +330,8 @@ class StateManager:
                         self._team_members.move_to_end(event.user_id)
                         while len(self._team_members) > 2000:
                             self._team_members.popitem(last=False)
-                    return "join_left", "left"
+                        return "join_left", "left"
+                    return "", prev[0]
                 if upper == right_code or upper.startswith(f"!{right_code}"):
                     prev = self._team_members.get(event.user_id)
                     if not prev or (now - prev[1]) > 600:
@@ -338,7 +339,8 @@ class StateManager:
                         self._team_members.move_to_end(event.user_id)
                         while len(self._team_members) > 2000:
                             self._team_members.popitem(last=False)
-                    return "join_right", "right"
+                        return "join_right", "right"
+                    return "", prev[0]
             team_side = self._team_members.get(event.user_id, ("", 0.0))[0]
 
         if event.type != EventType.COMMENT or not cfg.free_chat_commands:

@@ -14,10 +14,14 @@ ALLOWED_HOST_SUFFIXES = (
     ".tiktokcdn.com",
     ".tiktokcdn-us.com",
     ".tiktokcdn-eu.com",
+    ".tiktokcdn-in.com",
+    ".tiktokcdn-ap.com",
     ".tiktokv.com",
     ".muscdn.com",
     ".ibytedtos.com",
     ".byteimg.com",
+    ".byteoversea.com",
+    ".ttwstatic.com",
 )
 
 FALLBACK_PALETTE = [
@@ -37,6 +41,7 @@ ALLOWED_IMAGE_MIME = {
     "image/png",
     "image/webp",
     "image/gif",
+    "image/avif",
 }
 
 

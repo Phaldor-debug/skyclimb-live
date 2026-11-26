@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>SkyClimb V3 — Mobil Parti Kontrolü</title>
+  <title>SkyClimb V4 3D — Mobil Parti Kontrolü</title>
   <style>
     :root {
       --bg: #070b14;
@@ -109,8 +109,8 @@
 <body>
   <div class="wrap">
     <div class="hero">
-      <h1>🏔️ SkyClimb Mobil Parti</h1>
-      <p id="sub-info">Arkadaşlarınla aynı Wi-Fi'dan EGO'yu düşür veya kurtar!</p>
+      <h1>🏃 SkyClimb V4 3D Parti</h1>
+      <p id="sub-info">Aynı Wi-Fi'dan EGO'yu düşür veya kalkanla kurtar!</p>
     </div>
 
     <div class="card">
@@ -119,16 +119,16 @@
         <input id="inp-nick" type="text" maxlength="24" placeholder="Adını yaz..." />
       </label>
 
-      <div id="team-box" class="teams-row">
+      <div id="team-box" class="teams-row" style="display:none">
         <button id="btn-team-left" class="btn btn-team" data-side="left">😈 SABOTAJ</button>
         <button id="btn-team-right" class="btn btn-team" data-side="right">🚀 KURTARICI</button>
       </div>
     </div>
 
     <div class="card big-grid">
-      <button class="btn btn-push" data-party="push">🌹 SABOTE ET (Taş At!)</button>
+      <button class="btn btn-push" data-party="push">🥊 SABOTE ET (Boks Eldiveni!)</button>
       <button class="btn btn-like" data-party="like">❤️ HIZLANDIR (+8 Beğeni)</button>
-      <button class="btn btn-rescue" data-party="rescue">🚀 KURTAR (Roket + Kalkan)</button>
+      <button class="btn btn-rescue" data-party="rescue">🛡️ KURTAR (Roket + Kalkan HP)</button>
     </div>
 
     <div class="card">
@@ -137,8 +137,8 @@
         <input id="inp-msg" type="text" maxlength="100" placeholder="Örn: Dikkat et düşeceksin! veya !it / !tut" />
       </label>
       <div class="quick-cmds">
-        <button class="pill" data-cmd="!it">😈 !it (Sis/Taş)</button>
-        <button class="pill" data-cmd="!tut">🚀 !tut (+Destek)</button>
+        <button class="pill" data-cmd="!it">🥊 !it (İt!)</button>
+        <button class="pill" data-cmd="!tut">🛡️ !tut (+Destek)</button>
       </div>
       <button id="btn-send-msg" class="btn btn-send">💬 Mesajı Gönder</button>
     </div>
@@ -178,10 +178,10 @@
             return;
           }
           const labels = {
-            push: "🌹 Kaya fırlatıldı!",
+            push: "🥊 Boks eldiveni fırlatıldı!",
             like: "❤️ +8 Beğeni gönderildi!",
-            rescue: "🚀 Roket + Kalkan fırlatıldı!",
-            comment: "💬 Mesaj kuleye düştü!",
+            rescue: "🛡️ Roket + Kalkan HP verildi!",
+            comment: "💬 Mesaj parka düştü!",
             join_team: "⚔️ Takım seçildi!",
           };
           setStatus(labels[action] || "Gönderildi!");
@@ -217,12 +217,15 @@
         });
       });
 
-      fetch("/api/config")
+      fetch("/api/party/info")
         .then((r) => r.json())
-        .then((cfg) => {
-          if (cfg && cfg.team_mode) {
-            $("btn-team-left").textContent = cfg.team_mode.left_label || "TAKIM A";
-            $("btn-team-right").textContent = cfg.team_mode.right_label || "TAKIM B";
+        .then((tm) => {
+          if (tm && tm.enabled) {
+            $("team-box").style.display = "grid";
+            $("btn-team-left").textContent = tm.left_label || "TAKIM A";
+            $("btn-team-right").textContent = tm.right_label || "TAKIM B";
+          } else {
+            $("team-box").style.display = "none";
           }
         })
         .catch(() => {});

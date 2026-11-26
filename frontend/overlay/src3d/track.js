@@ -49,6 +49,8 @@ export class TrackSystem {
     this.chunks = [];
     this.pinwheels = [];
     this.balloons = [];
+    this.sweepers = [];
+    this.bumpers = [];
     this._buildChunks();
 
     this.cpGates = [];
@@ -59,14 +61,42 @@ export class TrackSystem {
     this._buildScarTotems();
   }
 
+  _disableFrustumCulling(root) {
+    root.traverse((obj) => {
+      if (obj.isMesh || obj.isSprite) obj.frustumCulled = false;
+    });
+  }
+
+  resetScarTextures() {
+    for (let i = 0; i < this.scarTotems.length; i++) {
+      this.scarTotems[i].faceMat.map = this.pfpCache.defaultTexture;
+    }
+  }
+
   _buildChunks() {
-    const slabGeo = new THREE.BoxGeometry(TRACK_WIDTH, 0.9, CHUNK_LEN);
-    const railGeo = new THREE.CylinderGeometry(0.32, 0.32, CHUNK_LEN, 12);
+    const slabGeo = new THREE.BoxGeometry(TRACK_WIDTH, 0.9, CHUNK_LEN, 1, 1, 8);
+    const railGeo = new THREE.CylinderGeometry(0.32, 0.32, CHUNK_LEN, 12, 8);
     railGeo.rotateX(Math.PI / 2);
     const archGeo = new THREE.TorusGeometry(4.2, 0.34, 10, 26, Math.PI);
     const cloudGeo = new THREE.SphereGeometry(1, 12, 10);
     const balloonGeo = new THREE.SphereGeometry(0.62, 14, 12);
     const bladeGeo = new THREE.BoxGeometry(0.32, 2.2, 0.12);
+    const bumperGeo = new THREE.CylinderGeometry(0.54, 0.54, 0.88, 16);
+    const sweeperBarGeo = new THREE.BoxGeometry(TRACK_WIDTH - 0.6, 0.36, 0.42, 4, 1, 1);
+    const boostPadGeo = new THREE.BoxGeometry(2.0, 0.05, 1.3, 1, 1, 2);
+
+    const sweeperMat = curvifyMaterial(
+      new THREE.MeshStandardMaterial({ color: '#fbbf24', emissive: '#f59e0b', emissiveIntensity: 0.25, roughness: 0.22 }),
+      'curved_sweeper'
+    );
+    const bumperMat = curvifyMaterial(
+      new THREE.MeshStandardMaterial({ color: '#ec4899', roughness: 0.18, metalness: 0.1 }),
+      'curved_bumper'
+    );
+    const boostMat = curvifyMaterial(
+      new THREE.MeshStandardMaterial({ color: '#22d3ee', emissive: '#06b6d4', emissiveIntensity: 0.55, roughness: 0.2 }),
+      'curved_boost'
+    );
 
     const balloonCols = ['#ff3b7f', '#fbbf24', '#06b6d4', '#a855f7', '#10b981'];
 
@@ -97,6 +127,10 @@ export class TrackSystem {
         arch.castShadow = true;
         arch.customDepthMaterial = this.sharedDepthMat;
         grp.add(arch);
+
+        const boostPad = new THREE.Mesh(boostPadGeo, boostMat);
+        boostPad.position.set(0, 0.02, 2.2);
+        grp.add(boostPad);
 
         // Spinning toy pinwheel
         const side = i % 4 === 0 ? -1 : 1;
@@ -156,6 +190,25 @@ export class TrackSystem {
         this.balloons.push({ mesh: bal, phase: i * 1.3, baseY: 3.6 });
       }
 
+      // Dynamic Fall Guys Candy Obstacles
+      if (i % 3 === 0) {
+        const pivot = new THREE.Group();
+        pivot.position.set(0, 3.85, -3.5);
+        const bar = new THREE.Mesh(sweeperBarGeo, sweeperMat);
+        bar.position.y = -1.15;
+        pivot.add(bar);
+        grp.add(pivot);
+        this.sweepers.push({ pivot, phase: i * 1.7 });
+      } else if (i % 3 === 1) {
+        const bL = new THREE.Mesh(bumperGeo, bumperMat);
+        bL.position.set(-TRACK_WIDTH / 2 + 0.75, 0.44, -2.5);
+        const bR = new THREE.Mesh(bumperGeo, bumperMat);
+        bR.position.set(TRACK_WIDTH / 2 - 0.75, 0.44, 2.5);
+        grp.add(bL, bR);
+        this.bumpers.push({ mesh: bL, phase: i * 1.1 }, { mesh: bR, phase: i * 1.1 + 1.5 });
+      }
+
+      this._disableFrustumCulling(grp);
       this.scene.add(grp);
       this.chunks.push(grp);
     }
@@ -164,7 +217,7 @@ export class TrackSystem {
   _buildCheckpointGates() {
     const pillarGeo = new THREE.CylinderGeometry(0.28, 0.32, 5.2, 12);
     const barGeo = new THREE.BoxGeometry(TRACK_WIDTH + 0.8, 0.85, 0.45);
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 10; i++) {
       const grp = new THREE.Group();
       const mat = curvifyMaterial(
         new THREE.MeshStandardMaterial({ map: this.cpStripeTex, color: '#ffffff', roughness: 0.2 }),
@@ -189,6 +242,7 @@ export class TrackSystem {
       bar.position.set(0, 5.0, 0);
       grp.add(pL, pR, bar);
       grp.visible = false;
+      this._disableFrustumCulling(grp);
       this.scene.add(grp);
       this.cpGates.push({ grp, barMat: bar.material });
     }
@@ -241,6 +295,7 @@ export class TrackSystem {
     }
 
     grp.add(pL, pR, banner, crown);
+    this._disableFrustumCulling(grp);
     this.scene.add(grp);
     return { grp, crown };
   }
@@ -269,6 +324,7 @@ export class TrackSystem {
       face.position.set(0, 2.0, 0.1);
       grp.add(post, frame, face);
       grp.visible = false;
+      this._disableFrustumCulling(grp);
       this.scene.add(grp);
       this.scarTotems.push({ grp, faceMat });
     }
@@ -277,11 +333,12 @@ export class TrackSystem {
   update(meters, checkpointMeters, totalMeters, cpInterval, zoneState, teamMode, scars, elapsed, dt) {
     const runnerZ = -meters * WORLD_SCALE;
 
-    // Recycle chunks around runnerZ
+    // Recycle chunks stably using ring-buffer modulo slots so scenery never teleports
     const baseChunkIdx = Math.floor(-runnerZ / CHUNK_LEN);
     for (let i = 0; i < NUM_CHUNKS; i++) {
       const cIdx = baseChunkIdx - 2 + i;
-      this.chunks[i].position.z = -cIdx * CHUNK_LEN;
+      const slot = ((cIdx % NUM_CHUNKS) + NUM_CHUNKS) % NUM_CHUNKS;
+      this.chunks[slot].position.z = -cIdx * CHUNK_LEN;
     }
 
     // Dynamic zone + team rail tinting
@@ -297,13 +354,22 @@ export class TrackSystem {
       this.rightRailMat.color.copy(zone.railB).lerp(nextZone.railB, blend);
     }
 
-    // Spin pinwheels & bob balloons
+    // Spin pinwheels, bob balloons & animate Fall Guys course obstacles
     for (let i = 0; i < this.pinwheels.length; i++) {
       this.pinwheels[i].rotor.rotation.z += this.pinwheels[i].speed * dt;
     }
     for (let i = 0; i < this.balloons.length; i++) {
       const b = this.balloons[i];
       b.mesh.position.y = b.baseY + Math.sin(elapsed * 2.2 + b.phase) * 0.45;
+    }
+    for (let i = 0; i < this.sweepers.length; i++) {
+      const sw = this.sweepers[i];
+      sw.pivot.rotation.z = Math.sin(elapsed * 2.6 + sw.phase) * 0.42;
+    }
+    for (let i = 0; i < this.bumpers.length; i++) {
+      const bp = this.bumpers[i];
+      const s = 1.0 + Math.sin(elapsed * 5.0 + bp.phase) * 0.14;
+      bp.mesh.scale.set(s, 1.0, s);
     }
 
     // Checkpoint Gates

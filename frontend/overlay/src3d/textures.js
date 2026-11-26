@@ -80,12 +80,14 @@ export class PfpTextureCache {
     this.maxSlots = maxSlots;
     this.safeMode = false;
     this.epoch = 0;
+    this.version = 0;
     this.redactedKeys = new Set();
     this.textures = new Map();
+    this.initialCache = new Map();
     this.inFlight = new Set();
     this.uploadQueue = [];
     this.failedAt = new Map();
-    this.defaultTexture = this._makePlaceholderTexture('E');
+    this.defaultTexture = this._makePlaceholderTexture('?', '#334155');
   }
 
   setSafeMode(enabled) {
@@ -98,6 +100,7 @@ export class PfpTextureCache {
 
   clearAllNonDefault() {
     this.epoch += 1;
+    this.version += 1;
     for (const tex of this.textures.values()) {
       tex.dispose();
     }
@@ -116,6 +119,7 @@ export class PfpTextureCache {
 
   redactKeys(keys) {
     if (!keys || !keys.length) return;
+    this.version += 1;
     for (const raw of keys) {
       const k = String(raw || '').trim().toLowerCase();
       if (k) this.redactedKeys.add(k);
@@ -129,17 +133,46 @@ export class PfpTextureCache {
     this.uploadQueue = this.uploadQueue.filter((item) => !this._matchesKeys(item.targetUrl, keys));
   }
 
-  _makePlaceholderTexture(letter = '?') {
+  _getInitialTexture(seed = 'u') {
+    const clean = String(seed || 'u').trim();
+    let letter = 'İ';
+    for (let i = 0; i < clean.length; i++) {
+      const ch = clean[i];
+      if (/[a-zA-Z0-9\u00C0-\u024F\u0400-\u04FF]/.test(ch)) {
+        letter = ch.toUpperCase();
+        break;
+      }
+    }
+    const palette = ['#ff3b7f', '#0ea5e9', '#8b5cf6', '#10b981', '#f59e0b', '#ec4899'];
+    let h = 0;
+    for (let i = 0; i < clean.length; i++) h = (h * 31 + clean.charCodeAt(i)) >>> 0;
+    const bg = palette[h % palette.length];
+    const cacheKey = `${letter}_${bg}`;
+    const existing = this.initialCache.get(cacheKey);
+    if (existing) return existing;
+
+    const tex = this._makePlaceholderTexture(letter, bg);
+    this.initialCache.set(cacheKey, tex);
+    while (this.initialCache.size > 64) {
+      const oldestKey = this.initialCache.keys().next().value;
+      const oldTex = this.initialCache.get(oldestKey);
+      if (oldTex) oldTex.dispose();
+      this.initialCache.delete(oldestKey);
+    }
+    return tex;
+  }
+
+  _makePlaceholderTexture(letter = '?', bgColor = '#1e293b') {
     const c = document.createElement('canvas');
     c.width = 128;
     c.height = 128;
     const ctx = c.getContext('2d');
-    ctx.fillStyle = '#1e293b';
+    ctx.fillStyle = bgColor;
     ctx.beginPath();
-    ctx.arc(64, 64, 58, 0, Math.PI * 2);
+    ctx.arc(64, 64, 56, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#fbbf24';
-    ctx.lineWidth = 8;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 7;
     ctx.stroke();
     ctx.fillStyle = '#ffffff';
     ctx.font = '900 54px Segoe UI, sans-serif';
@@ -158,6 +191,13 @@ export class PfpTextureCache {
         ? `/api/avatar/fallback/${encodeURIComponent(safeSeed)}.svg`
         : url;
 
+    if (this.redactedKeys.size > 0) {
+      const redactedList = Array.from(this.redactedKeys);
+      if (this._matchesKeys(targetUrl, redactedList) || this._matchesKeys(safeSeed, redactedList)) {
+        return this.defaultTexture;
+      }
+    }
+
     const hit = this.textures.get(targetUrl);
     if (hit) {
       this.textures.delete(targetUrl);
@@ -167,13 +207,13 @@ export class PfpTextureCache {
 
     const failTs = this.failedAt.get(targetUrl);
     if (failTs && performance.now() - failTs < 10000) {
-      return this.defaultTexture;
+      return this._getInitialTexture(safeSeed);
     }
 
     if (!this.inFlight.has(targetUrl)) {
       this._fetchAndQueue(targetUrl, safeSeed);
     }
-    return this.defaultTexture;
+    return this._getInitialTexture(safeSeed);
   }
 
   async _fetchAndQueue(targetUrl, fallbackSeed) {
@@ -268,6 +308,10 @@ export class PfpTextureCache {
 
   dispose() {
     this.clearAllNonDefault();
+    for (const tex of this.initialCache.values()) {
+      tex.dispose();
+    }
+    this.initialCache.clear();
     this.defaultTexture.dispose();
   }
 }

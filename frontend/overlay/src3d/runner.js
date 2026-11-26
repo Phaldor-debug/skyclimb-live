@@ -74,12 +74,21 @@ export class RunnerMascot3D {
     // Wait: let's add a rotatable `headPivot` (facing -Z normally, smoothly swivels toward +Z during speech/hit/celebrate!)
     // so viewers ALWAYS see EGO's adorable face reacting to hits and speech bubbles!
     this.headGroup = new THREE.Group();
-    this.headGroup.position.set(0, 1.62, 0);
+    this.headGroup.position.set(0, 1.66, 0);
     this.tiltGroup.add(this.headGroup);
 
-    // Move visor into headGroup facing -Z (0 rad) — when EGO talks/gets hit/celebrates, headGroup turns to face camera (+Z)!
-    visor.position.set(0, -0.05, -0.22);
+    // Move visor into headGroup facing -Z with sleek 3/4 readability without clipping through body
+    visor.position.set(0, -0.02, -0.26);
+    visor.scale.set(1.02, 0.7, 0.86);
     this.headGroup.add(visor);
+
+    const strap = new THREE.Mesh(
+      new THREE.TorusGeometry(0.49, 0.055, 8, 20),
+      accentMat
+    );
+    strap.rotation.x = Math.PI / 2;
+    strap.position.set(0, -0.01, -0.04);
+    this.headGroup.add(strap);
 
     const eyeGeo = new THREE.SphereGeometry(0.085, 12, 10);
     this.eyeMat = new THREE.MeshBasicMaterial({ color: '#38bdf8' });
@@ -139,12 +148,13 @@ export class RunnerMascot3D {
     this.legR.add(thighR, bootR);
     this.tiltGroup.add(this.legR);
 
-    // Fluttering cape on back (+Z)
+    // Sleek tapered cape on back (+Z)
     this.cape = new THREE.Mesh(
-      new THREE.BoxGeometry(0.66, 0.88, 0.08),
+      new THREE.CylinderGeometry(0.24, 0.42, 0.72, 4),
       new THREE.MeshPhysicalMaterial({ color: '#0ea5e9', roughness: 0.3, clearcoat: 0.5 })
     );
-    this.cape.position.set(0, 1.0, 0.58);
+    this.cape.scale.set(1.2, 1, 0.14);
+    this.cape.position.set(0, 0.98, 0.56);
     this.tiltGroup.add(this.cape);
 
     // Twin 3D Jetpack + Plasma Cones
@@ -229,8 +239,9 @@ export class RunnerMascot3D {
     this.gaitPhase = 0;
     this.kbDuration = 0.45;
     this.kbElapsed = 0;
-    this.headYaw = 0;
+    this.headYaw = 0.65;
     this.squashY = 1;
+    this._prevGaitSin = 0;
   }
 
   reset(meters = 0, worldScale = 1.8) {
@@ -286,12 +297,15 @@ export class RunnerMascot3D {
 
     const freezeFactor = this.freezeTimer > 0 ? 0.55 : 1.0;
     this.gaitPhase += dt * (11.5 * speedMult * freezeFactor);
+    const curGaitSin = Math.sin(this.gaitPhase);
+    const justStepped = this.state === 'WALK' && ((this._prevGaitSin < 0 && curGaitSin >= 0) || (this._prevGaitSin > 0 && curGaitSin <= 0));
+    this._prevGaitSin = curGaitSin;
     this.squashY += (1.0 - this.squashY) * Math.min(1, dt * 12);
 
     let yOffset = 0;
     let pitch = 0;
     let roll = 0;
-    let yawTarget = hasSpeech ? Math.PI * 0.78 : 0.35; // 3/4 look so visor is often readable, full turn when speaking!
+    let yawTarget = hasSpeech ? Math.PI * 0.68 : 0.65; // Clean 3/4 look without body clipping!
 
     if (this.state === 'TUMBLE') {
       this.kbElapsed += dt;
@@ -401,5 +415,6 @@ export class RunnerMascot3D {
     } else {
       this.shieldMesh.visible = false;
     }
+    return justStepped;
   }
 }

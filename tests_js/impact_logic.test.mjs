@@ -206,3 +206,34 @@ test('PfpTextureCache redactKeys cleans cache and matches encoded/raw keys', () 
   assert.equal(cache.uploadQueue.length, 0);
   assert.equal(cache.redactedKeys.has('troll user'), true);
 });
+
+test('clearActiveStrikes cancels pending storm without dropping meters or wiping shield', () => {
+  const { engine, director, runner } = makeEngineStub(45);
+  director.grantShield(18.0, 24.0);
+  director.scheduleSabotage(
+    {
+      event_id: 'ev_panic',
+      user_id: 'u_panic',
+      nickname: 'PanicUser',
+      effect: 'earthquake_boss',
+      power: 2.0,
+      count: 100,
+    },
+    engine
+  );
+  assert.ok(director.activeStrike);
+  director.clearActiveStrikes();
+  assert.equal(director.activeStrike, null);
+  assert.equal(director.pendingPushMeters, 0);
+  assert.equal(runner.meters, 45);
+  assert.equal(director.shieldHp, 18.0);
+});
+
+test('PfpTextureCache returns per-initial texture synchronously for unseen users (not ?)', () => {
+  const cache = new PfpTextureCache();
+  cache._fetchAndQueue = async () => {};
+  const texB = cache.getTexture('', 'BerkeTroll');
+  const texA = cache.getTexture('', 'AyseGS');
+  assert.notEqual(texB, cache.defaultTexture);
+  assert.notEqual(texB, texA);
+});
