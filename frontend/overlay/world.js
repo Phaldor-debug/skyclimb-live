@@ -1,9 +1,12 @@
 /**
- * Deterministic LedgeField Generator + Spring Recoil Physics + Crumble State
- * Renders every platform in visible range directly (ZERO parity-blinking!).
+ * SkyClimb V3 World:
+ * - Chunky 28px 3D-beveled platforms with dark ink outline + rivets + shadows
+ * - Moving track rails, 4-segment zigzag Spring coils, cracking Crumble plates
+ * - Pure Canvas 2D vector Golden Championship Trophy (no system font emoji!)
+ * - Permanent Graffiti Wall Scars (splat + tilted stencil plaque + upright PFP)
  */
 (function () {
-  const { mulberry32, clamp } = window.SkyClimbUtils;
+  const { mulberry32, clamp, graphemeTruncate } = window.SkyClimbUtils;
 
   const LEDGE_NORMAL = "NORMAL";
   const LEDGE_MOVING = "MOVING";
@@ -13,10 +16,11 @@
   const LEDGE_SUMMIT = "SUMMIT";
 
   class LedgeField {
-    constructor(towerLeft, towerRight) {
+    constructor(towerLeft, towerRight, sprites) {
       this.towerLeft = towerLeft;
       this.towerRight = towerRight;
       this.towerCenter = (towerLeft + towerRight) / 2;
+      this.sprites = sprites;
       this.ledges = [];
       this.towerHeight = 100;
       this.checkpointInterval = 25;
@@ -34,8 +38,8 @@
 
       const rng = mulberry32((seed ^ (towerLevel * 7919)) >>> 0);
       const count = Math.round(towerHeight / this.stepMeters);
-      const baseW = Math.max(118, 196 - (towerLevel - 1) * 12);
-      const innerPad = 24;
+      const baseW = Math.max(130, 214 - (towerLevel - 1) * 12);
+      const innerPad = 30;
       const minCenter = this.towerLeft + baseW / 2 + innerPad;
       const maxCenter = this.towerRight - baseW / 2 - innerPad;
 
@@ -55,22 +59,21 @@
 
         if (isStart || isSummit || isCp) {
           kind = isSummit ? LEDGE_SUMMIT : isCp ? LEDGE_CHECKPOINT : LEDGE_NORMAL;
-          width = this.towerRight - this.towerLeft - 24;
+          width = this.towerRight - this.towerLeft - 28;
           baseX = this.towerCenter;
         } else {
-          // Reachability invariant: keep jump delta within 230px horizontally
-          const maxJumpDx = 215;
-          const dir = prevCenter > this.towerCenter + 70 ? -1 : prevCenter < this.towerCenter - 70 ? 1 : (rng() < 0.5 ? -1 : 1);
-          const stepDx = dir * (85 + rng() * (maxJumpDx - 85));
+          const maxJumpDx = 240;
+          const dir = prevCenter > this.towerCenter + 85 ? -1 : prevCenter < this.towerCenter - 85 ? 1 : (rng() < 0.5 ? -1 : 1);
+          const stepDx = dir * (95 + rng() * (maxJumpDx - 95));
           baseX = clamp(prevCenter + stepDx, minCenter, maxCenter);
 
           const roll = rng();
           if (i > 2 && roll < 0.14) {
             kind = LEDGE_SPRING;
-            width = Math.max(106, baseW - 22);
+            width = Math.max(122, baseW - 18);
           } else if (i > 4 && roll < 0.30) {
             kind = LEDGE_MOVING;
-            amp = 48 + rng() * 44;
+            amp = 52 + rng() * 48;
             speed = 1.4 + rng() * 1.1;
             baseX = clamp(baseX, minCenter + amp, maxCenter - amp);
           } else if (i > 6 && roll < 0.42 && i < count - 2) {
@@ -123,10 +126,8 @@
     triggerLandRecoil(index, vLand) {
       const l = this.getLedge(index);
       if (!l) return;
-      l.recoilVel += Math.min(260, vLand * 0.24);
-      if (l.kind === LEDGE_SPRING) {
-        l.springBounce = 1.0;
-      }
+      l.recoilVel += Math.min(280, vLand * 0.25);
+      if (l.kind === LEDGE_SPRING) l.springBounce = 1.0;
     }
 
     stepCrumble(index, dt) {
@@ -137,7 +138,7 @@
         l.broken = true;
         l.respawnTimer = 4.2;
         l.crumbleTimer = 0;
-        return true; // just broke
+        return true;
       }
       return false;
     }
@@ -148,7 +149,6 @@
         if (l.kind === LEDGE_MOVING) {
           l.x = l.baseX + Math.sin(elapsed * l.speed + l.phase) * l.amp;
         }
-        // Damped spring recoil (k=900, c=24)
         if (Math.abs(l.recoilY) > 0.05 || Math.abs(l.recoilVel) > 0.05) {
           const acc = -900 * l.recoilY - 24 * l.recoilVel;
           l.recoilVel += acc * dt;
@@ -157,21 +157,54 @@
           l.recoilY = 0;
           l.recoilVel = 0;
         }
-        if (l.springBounce > 0) {
-          l.springBounce = Math.max(0, l.springBounce - dt * 3.5);
-        }
+        if (l.springBounce > 0) l.springBounce = Math.max(0, l.springBounce - dt * 3.5);
         if (l.broken) {
           l.respawnTimer -= dt;
-          if (l.respawnTimer <= 0) {
-            l.broken = false;
-          }
+          if (l.respawnTimer <= 0) l.broken = false;
         }
       }
     }
 
+    renderScars(ctx, scars, meterToY, visualMeters, avatars) {
+      if (!scars || scars.length === 0) return;
+      for (let i = 0; i < scars.length; i++) {
+        const sc = scars[i];
+        if (Math.abs(sc.meters - visualMeters) > 16) continue;
+        const y = meterToY(sc.meters) - 32;
+        const x = sc.side < 0 ? this.towerLeft + 16 : this.towerRight - 208;
+
+        ctx.save();
+        if (this.sprites && this.sprites.splatStamp) {
+          ctx.drawImage(this.sprites.splatStamp, x - 14, y - 14, 220, 90);
+        }
+        ctx.translate(x + 96, y + 31);
+        ctx.rotate(sc.side < 0 ? -0.05 : 0.05);
+        ctx.fillStyle = "rgba(10, 14, 28, 0.90)";
+        ctx.beginPath();
+        ctx.roundRect(-96, -31, 192, 62, 12);
+        ctx.fill();
+        ctx.strokeStyle = "#ff3b7f";
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+
+        const bmp = avatars ? avatars.get(sc.avatar_url, sc.nickname) : null;
+        if (bmp) ctx.drawImage(bmp, -86, -21, 42, 42);
+
+        ctx.textAlign = "left";
+        ctx.textBaseline = "alphabetic";
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "900 16px Segoe UI, sans-serif";
+        ctx.fillText(`💀 @${graphemeTruncate(sc.nickname, 10)}`, -36, -4);
+        ctx.fillStyle = "#ff85b3";
+        ctx.font = "800 14px Segoe UI, sans-serif";
+        ctx.fillText(`-${Number(sc.lost_meters || 0).toFixed(1)}m (${Math.floor(sc.meters)}m)`, -36, 17);
+        ctx.restore();
+      }
+    }
+
     render(ctx, meterToY, visualMeters, checkpointMeters, accent, ledgeColor, elapsed) {
-      const minM = visualMeters - 26;
-      const maxM = visualMeters + 28;
+      const minM = visualMeters - 22;
+      const maxM = visualMeters + 24;
 
       for (let i = 0; i < this.ledges.length; i++) {
         const l = this.ledges[i];
@@ -181,93 +214,209 @@
         const left = l.x - l.width / 2;
 
         if (l.kind === LEDGE_SUMMIT) {
-          // Golden Finish Banner + Pedestal
+          // Grand Golden Podium + Vector Championship Trophy
+          ctx.fillStyle = "#78350f";
+          ctx.beginPath();
+          ctx.roundRect(left, y + 10, l.width, 22, 8);
+          ctx.fill();
           ctx.fillStyle = "#fbbf24";
           ctx.beginPath();
-          ctx.roundRect(left, y - 8, l.width, 20, 8);
+          ctx.roundRect(left, y - 4, l.width, 18, 8);
           ctx.fill();
+          ctx.strokeStyle = "#050814";
+          ctx.lineWidth = 3;
+          ctx.stroke();
 
-          // Rotating Trophy above summit
-          const bob = Math.sin(elapsed * 4) * 8;
-          ctx.save();
-          ctx.translate(l.x, y - 58 + bob);
-          ctx.fillStyle = "#fbbf24";
-          ctx.beginPath();
-          ctx.arc(0, 0, 26, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = "#060914";
-          ctx.font = "900 26px Segoe UI, sans-serif";
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText("🏆", 0, 2);
-          ctx.restore();
+          this._drawVectorTrophy(ctx, l.x, y - 62 + Math.sin(elapsed * 3.8) * 7, elapsed);
           continue;
         }
 
         if (l.kind === LEDGE_CHECKPOINT) {
           const unlocked = checkpointMeters >= l.meters;
-          ctx.strokeStyle = unlocked ? "#10b981" : "rgba(16, 185, 129, 0.55)";
+          ctx.strokeStyle = unlocked ? "#10b981" : "rgba(16, 185, 129, 0.5)";
           ctx.lineWidth = 4;
           ctx.setLineDash([16, 10]);
           ctx.beginPath();
-          ctx.moveTo(this.towerLeft + 8, y);
-          ctx.lineTo(this.towerRight - 8, y);
+          ctx.moveTo(this.towerLeft + 8, y + 8);
+          ctx.lineTo(this.towerRight - 8, y + 8);
           ctx.stroke();
           ctx.setLineDash([]);
 
-          ctx.fillStyle = unlocked ? "rgba(16, 185, 129, 0.24)" : "rgba(30, 41, 59, 0.7)";
+          // 3D Steel Bridge + Glowing Pylons
+          ctx.fillStyle = unlocked ? "#065f46" : "#1e293b";
           ctx.beginPath();
-          ctx.roundRect(left, y, l.width, 14, 7);
+          ctx.roundRect(left, y, l.width, 22, 8);
           ctx.fill();
+          ctx.fillStyle = unlocked ? "#34d399" : "#64748b";
+          ctx.fillRect(left + 8, y, l.width - 16, 6);
 
-          ctx.fillStyle = unlocked ? "#34d399" : "#94a3b8";
-          ctx.font = "800 18px Segoe UI, sans-serif";
+          ctx.fillStyle = unlocked ? "#10b981" : "#475569";
+          ctx.fillRect(this.towerLeft + 6, y - 16, 18, 38);
+          ctx.fillRect(this.towerRight - 24, y - 16, 18, 38);
+
+          ctx.fillStyle = unlocked ? "#6ee7b7" : "#cbd5e1";
+          ctx.font = "900 18px Segoe UI, sans-serif";
           ctx.textAlign = "left";
-          ctx.fillText(`🔒 CHECKPOINT ${l.meters}m`, this.towerLeft + 16, y - 10);
+          ctx.textBaseline = "alphabetic";
+          ctx.fillText(`🔒 CHECKPOINT ${l.meters}m`, this.towerLeft + 32, y - 10);
           continue;
         }
 
         if (l.broken) {
-          // Ghost outline showing impending respawn
-          ctx.strokeStyle = "rgba(248, 113, 113, 0.35)";
-          ctx.lineWidth = 2;
-          ctx.setLineDash([6, 6]);
-          ctx.strokeRect(left, y, l.width, 14);
+          ctx.strokeStyle = "rgba(248, 113, 113, 0.42)";
+          ctx.lineWidth = 2.5;
+          ctx.setLineDash([8, 6]);
+          ctx.strokeRect(left, y, l.width, 22);
           ctx.setLineDash([]);
           continue;
         }
 
-        // Regular, Moving, Spring, or Crumble platform
-        let fill = ledgeColor;
-        let topBar = accent;
-        if (l.kind === LEDGE_SPRING) {
-          fill = "#3b1d0a";
-          topBar = "#fbbf24";
-        } else if (l.kind === LEDGE_MOVING) {
-          fill = "#162d47";
-          topBar = "#38bdf8";
-        } else if (l.kind === LEDGE_CRUMBLE) {
-          fill = "#3b1525";
-          topBar = l.crumbleTimer > 0 ? "#ef4444" : "#f97316";
+        // Track rail for MOVING ledges
+        if (l.kind === LEDGE_MOVING) {
+          ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+          ctx.lineWidth = 3;
+          ctx.setLineDash([8, 8]);
+          ctx.beginPath();
+          ctx.moveTo(l.baseX - l.amp, y + 14);
+          ctx.lineTo(l.baseX + l.amp, y + 14);
+          ctx.stroke();
+          ctx.setLineDash([]);
         }
 
-        const jitterX = l.kind === LEDGE_CRUMBLE && l.crumbleTimer > 0 ? Math.sin(elapsed * 45) * 4 : 0;
-        ctx.fillStyle = fill;
+        let bodyColor = ledgeColor;
+        let topColor = accent;
+        if (l.kind === LEDGE_SPRING) {
+          bodyColor = "#451a03";
+          topColor = "#fbbf24";
+        } else if (l.kind === LEDGE_MOVING) {
+          bodyColor = "#0c4a6e";
+          topColor = "#38bdf8";
+        } else if (l.kind === LEDGE_CRUMBLE) {
+          bodyColor = "#4c0519";
+          topColor = l.crumbleTimer > 0 ? "#ef4444" : "#fb923c";
+        }
+
+        const jx = l.kind === LEDGE_CRUMBLE && l.crumbleTimer > 0 ? Math.sin(elapsed * 50) * (2 + l.crumbleTimer * 6) : 0;
+        const px = left + jx;
+
+        // 1. Drop shadow
+        ctx.fillStyle = "rgba(0, 0, 0, 0.38)";
         ctx.beginPath();
-        ctx.roundRect(left + jitterX, y, l.width, 16, 8);
+        ctx.roundRect(px + 2, y + 6, l.width, 28, 9);
         ctx.fill();
 
-        ctx.fillStyle = topBar;
-        ctx.fillRect(left + jitterX + 10, y, l.width - 20, 4);
+        // 2. Chunky 28px 3D Extruded Body
+        ctx.fillStyle = bodyColor;
+        ctx.beginPath();
+        ctx.roundRect(px, y, l.width, 28, 9);
+        ctx.fill();
 
+        // Vertical ribs/rivets on 3D front face
+        ctx.fillStyle = "rgba(0, 0, 0, 0.28)";
+        for (let rx = px + 24; rx < px + l.width - 16; rx += 32) {
+          ctx.fillRect(rx, y + 12, 4, 14);
+        }
+
+        // 3. Top walkable surface + bright specular bevel
+        ctx.fillStyle = topColor;
+        ctx.beginPath();
+        ctx.roundRect(px + 2, y + 1, l.width - 4, 11, 6);
+        ctx.fill();
+        ctx.fillStyle = "rgba(255, 255, 255, 0.45)";
+        ctx.fillRect(px + 12, y + 2, l.width - 24, 3);
+
+        // Dark ink outline around entire 3D platform
+        ctx.strokeStyle = "#050814";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.roundRect(px, y, l.width, 28, 9);
+        ctx.stroke();
+
+        // Crumble glow cracks
+        if (l.kind === LEDGE_CRUMBLE) {
+          ctx.strokeStyle = l.crumbleTimer > 0 ? "#fef08a" : "#050814";
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(l.x - 24 + jx, y + 2);
+          ctx.lineTo(l.x - 12 + jx, y + 16);
+          ctx.lineTo(l.x - 20 + jx, y + 25);
+          ctx.moveTo(l.x + 18 + jx, y + 2);
+          ctx.lineTo(l.x + 8 + jx, y + 18);
+          ctx.stroke();
+        }
+
+        // 4-segment zigzag Steel Spring Coil
         if (l.kind === LEDGE_SPRING) {
-          const coilH = 8 + l.springBounce * 10;
+          const coilH = 12 + l.springBounce * 18;
+          ctx.strokeStyle = "#cbd5e1";
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(l.x - 16, y);
+          ctx.lineTo(l.x + 16, y - coilH * 0.33);
+          ctx.lineTo(l.x - 16, y - coilH * 0.66);
+          ctx.lineTo(l.x + 16, y - coilH);
+          ctx.stroke();
+
           ctx.fillStyle = "#fbbf24";
           ctx.beginPath();
-          ctx.roundRect(l.x - 24 + jitterX, y - coilH, 48, coilH, 4);
+          ctx.roundRect(l.x - 28, y - coilH - 8, 56, 11, 5);
           ctx.fill();
+          ctx.strokeStyle = "#050814";
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
         }
       }
+    }
+
+    _drawVectorTrophy(ctx, x, y, elapsed) {
+      ctx.save();
+      ctx.translate(x, y);
+      if (this.sprites && this.sprites.glow && this.sprites.glow.gold) {
+        ctx.globalCompositeOperation = "lighter";
+        ctx.drawImage(this.sprites.glow.gold, -64, -64, 128, 128);
+        ctx.globalCompositeOperation = "source-over";
+      }
+
+      // Cup body
+      ctx.fillStyle = "#fbbf24";
+      ctx.strokeStyle = "#050814";
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(-24, -28);
+      ctx.lineTo(24, -28);
+      ctx.quadraticCurveTo(22, 6, 6, 12);
+      ctx.lineTo(6, 24);
+      ctx.lineTo(-6, 24);
+      ctx.lineTo(-6, 12);
+      ctx.quadraticCurveTo(-22, 6, -24, -28);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Handles
+      ctx.strokeStyle = "#fbbf24";
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(-24, -14, 10, Math.PI * 0.5, Math.PI * 1.5);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(24, -14, 10, -Math.PI * 0.5, Math.PI * 0.5);
+      ctx.stroke();
+
+      // Base
+      ctx.fillStyle = "#f59e0b";
+      ctx.fillRect(-18, 24, 36, 9);
+      ctx.strokeStyle = "#050814";
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(-18, 24, 36, 9);
+
+      // Rotating star glint
+      const glint = 0.6 + Math.abs(Math.sin(elapsed * 5)) * 0.6;
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(-10, -18, 4 * glint, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
   }
 

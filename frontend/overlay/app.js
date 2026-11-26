@@ -36,6 +36,8 @@
 
   function sendSync(winTriggered = false) {
     if (isPreview || !isPrimaryLease) return;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const extras = engine.consumeSyncExtras();
     sendJson({
       msg_type: "progress_sync",
       data: {
@@ -45,6 +47,8 @@
         win_triggered: Boolean(winTriggered),
         reset_epoch: engine.resetEpoch,
         last_fall: engine.lastFall,
+        new_scars: extras.new_scars,
+        new_highlights: extras.new_highlights,
       },
     });
   }
@@ -77,8 +81,16 @@
       case "lease_update":
         isPrimaryLease = Boolean(msg.data && msg.data.is_primary);
         break;
+      case "adapter_status":
+        if (msg.data && msg.data.mode) {
+          engine.isSimulation = msg.data.mode === "mock";
+        }
+        break;
       case "event":
         engine.enqueueEvent(msg.data);
+        break;
+      case "moderation_redact":
+        engine.applyModerationRedact(msg.data);
         break;
       case "control_action":
         engine.handleControlAction(msg.data);

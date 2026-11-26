@@ -117,6 +117,24 @@ def parse_tikfinity_payload(raw: dict[str, Any], tracker: StreakTracker) -> Opti
             avatar_url=avatar_url,
         )
 
+    if ev_type == "share":
+        return NormalizedEvent(
+            type=EventType.SHARE,
+            user_id=user_id,
+            username=username,
+            nickname=nickname,
+            avatar_url=avatar_url,
+        )
+
+    if ev_type == "member":
+        return NormalizedEvent(
+            type=EventType.JOIN,
+            user_id=user_id,
+            username=username,
+            nickname=nickname,
+            avatar_url=avatar_url,
+        )
+
     return None
 
 

@@ -9,11 +9,19 @@ class AvatarCache {
     this.cache = new Map();
     this.inFlight = new Map();
     this.failedAt = new Map();
+    this.safeMode = false;
+  }
+
+  setSafeMode(enabled) {
+    this.safeMode = Boolean(enabled);
   }
 
   get(url, fallbackSeed = "user") {
     const safeSeed = String(fallbackSeed || "user").trim().replace(/\//g, "_") || "user";
-    const targetUrl = url || `/api/avatar/fallback/${encodeURIComponent(safeSeed)}.svg`;
+    const targetUrl =
+      this.safeMode || !url
+        ? `/api/avatar/fallback/${encodeURIComponent(safeSeed)}.svg`
+        : url;
     const hit = this.cache.get(targetUrl);
     if (hit) {
       this.cache.delete(targetUrl);
@@ -66,7 +74,7 @@ class AvatarCache {
           }
         }
         if (!resp.ok) {
-          this.failedAt.set(targetUrl, performance.now());
+          this._markFailed(targetUrl);
           return null;
         }
         const blob = await resp.blob();

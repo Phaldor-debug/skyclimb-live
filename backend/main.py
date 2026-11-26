@@ -5,14 +5,15 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import time
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, Query, Response, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ValidationError
 
-from backend.adapters.base import BaseAdapter, EventBus
+from backend.adapters.base import BaseAdapter, EventBus, build_proxy_avatar_url
 from backend.adapters.mock_adapter import MockAdapter
 from backend.adapters.tikfinity_adapter import TikFinityAdapter
 from backend.adapters.tiktok_adapter import TikTokLiveAdapter
@@ -22,21 +23,27 @@ from backend.models import (
     AdapterConfig,
     AdapterMode,
     AdapterStatus,
+    EventType,
     GameActionRequest,
     GameConfig,
     MockEventRequest,
+    ModerationActionRequest,
     NormalizedEvent,
     OverlayTelemetry,
+    PartyActionRequest,
     PreflightCheck,
     PreflightReport,
     ProgressSyncPayload,
 )
-from backend.state_manager import CHAOS_PRESETS, StateManager, mask_blocked_words
+from backend.moderation import lint_policy_text, sanitize_display_text
+from backend.session_store import SessionStore
+from backend.state_manager import CHAOS_PRESETS, TEAM_PRESETS, StateManager, build_economy_rules
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = BASE_DIR / "frontend"
 CONFIG_PATH = Path(os.environ.get("SKYCLIMB_CONFIG_PATH", str(BASE_DIR / "config.json")))
+SESSION_PATH = Path(os.environ.get("SKYCLIMB_SESSION_PATH", str(BASE_DIR / "session_state.json")))
 
 
 class StressRequest(BaseModel):
@@ -47,12 +54,41 @@ class DemoRequest(BaseModel):
     enabled: bool
 
 
+LOCAL_CLIENT_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient"}
+
+
+def _is_local_client(host: Optional[str]) -> bool:
+    if os.environ.get("SKYCLIMB_ALLOW_REMOTE_ADMIN") == "1":
+        return True
+    if not host:
+        return False
+    clean = host.strip().lower()
+    if clean.startswith("::ffff:"):
+        clean = clean[7:]
+    return clean in LOCAL_CLIENT_HOSTS
+
+
+async def require_local_admin(request: Request) -> None:
+    host = request.client.host if request.client else None
+    if not _is_local_client(host):
+        raise HTTPException(
+            status_code=403,
+            detail="Stüdyo ve yönetim uçları yalnızca yerel bilgisayardan (localhost) erişilebilir.",
+        )
+
+
 class AppRuntime:
     """Holds shared application singletons for clean testing and lifecycle management."""
 
-    def __init__(self, config_path: Path = CONFIG_PATH) -> None:
+    def __init__(
+        self,
+        config_path: Path = CONFIG_PATH,
+        session_path: Optional[Path] = None,
+    ) -> None:
         self.config_store = ConfigStore(config_path)
-        self.state = StateManager(self.config_store)
+        resolved_session = session_path or (config_path.parent / "session_state.json")
+        self.session_store = SessionStore(resolved_session)
+        self.state = StateManager(self.config_store, session_store=self.session_store)
         self.bus = EventBus()
         self.avatar_proxy = AvatarProxy()
         self.adapter: Optional[BaseAdapter] = None
@@ -60,10 +96,14 @@ class AppRuntime:
         self._lease_lock = asyncio.Lock()
         self.primary_ws: Optional[WebSocket] = None
         self.overlay_roles: dict[WebSocket, str] = {}
+        self._party_cooldowns: dict[str, float] = {}
 
-    async def handle_event(self, event: NormalizedEvent) -> None:
+    async def handle_event(self, event: NormalizedEvent) -> Optional[NormalizedEvent]:
         enriched = self.state.record_event(event)
+        if enriched is None:
+            return None
         await self.bus.broadcast_all("event", enriched.model_dump(mode="json"))
+        return enriched
 
     async def handle_status(self, status: AdapterStatus) -> None:
         self.state.set_adapter_status(status)
@@ -148,8 +188,11 @@ class AppRuntime:
         return self.adapter.status()
 
 
-def create_app(config_path: Path = CONFIG_PATH) -> FastAPI:
-    runtime = AppRuntime(config_path=config_path)
+def create_app(
+    config_path: Path = CONFIG_PATH,
+    session_path: Optional[Path] = None,
+) -> FastAPI:
+    runtime = AppRuntime(config_path=config_path, session_path=session_path)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -157,11 +200,12 @@ def create_app(config_path: Path = CONFIG_PATH) -> FastAPI:
         runtime.adapter = MockAdapter(runtime.handle_event, runtime.handle_status)
         await runtime.adapter.start()
         yield
+        runtime.state.persist_session(force=True)
         if runtime.adapter is not None:
             await runtime.adapter.stop()
         await runtime.avatar_proxy.shutdown()
 
-    app = FastAPI(title="SkyClimb Sabotaj Kulesi", version="2.0.0", lifespan=lifespan)
+    app = FastAPI(title="SkyClimb Sabotaj Kulesi", version="3.0.0", lifespan=lifespan)
     app.state.runtime = runtime
 
     @app.get("/favicon.ico")
@@ -174,7 +218,7 @@ def create_app(config_path: Path = CONFIG_PATH) -> FastAPI:
 
     @app.get("/health")
     async def health() -> dict[str, str]:
-        return {"status": "ok", "version": "2.0.0"}
+        return {"status": "ok", "version": "3.0.0"}
 
     @app.get("/api/state")
     async def get_state() -> dict:
@@ -184,10 +228,27 @@ def create_app(config_path: Path = CONFIG_PATH) -> FastAPI:
     async def get_config() -> dict:
         return runtime.config_store.get().model_dump(mode="json")
 
-    @app.put("/api/config")
+    @app.put("/api/config", dependencies=[Depends(require_local_admin)])
     async def update_config(cfg: GameConfig) -> dict:
+        prev_safe = runtime.config_store.get().pfp_safe_mode
         saved = runtime.config_store.update(cfg)
         payload = saved.model_dump(mode="json")
+        if saved.pfp_safe_mode and not prev_safe:
+            runtime.state.scrub_all_avatars()
+            snap = runtime.state.get_snapshot().model_dump(mode="json")
+            await runtime.bus.broadcast_control("state_snapshot", snap)
+            await runtime.bus.broadcast_overlay(
+                "moderation_redact",
+                {
+                    "keys": [],
+                    "action": "scrub_avatars",
+                    "saboteurs": snap["saboteurs"],
+                    "saviors": snap["saviors"],
+                    "scars": snap["scars"],
+                    "last_fall": snap["last_fall"],
+                    "pinned_rival": snap["pinned_rival"],
+                },
+            )
         await runtime.bus.broadcast_all("config_update", payload)
         return payload
 
@@ -197,10 +258,11 @@ def create_app(config_path: Path = CONFIG_PATH) -> FastAPI:
             "presets": {
                 key: {"label": val["label"], **{k: v for k, v in val.items() if k != "label"}}
                 for key, val in CHAOS_PRESETS.items()
-            }
+            },
+            "team_presets": {k: v.model_dump(mode="json") for k, v in TEAM_PRESETS.items()},
         }
 
-    @app.post("/api/presets/{name}")
+    @app.post("/api/presets/{name}", dependencies=[Depends(require_local_admin)])
     async def apply_preset(name: str) -> dict:
         preset = CHAOS_PRESETS.get(name)
         if preset is None:
@@ -213,17 +275,118 @@ def create_app(config_path: Path = CONFIG_PATH) -> FastAPI:
         await runtime.bus.broadcast_all("config_update", payload)
         return payload
 
+    @app.post("/api/economy/{profile}", dependencies=[Depends(require_local_admin)])
+    async def apply_economy_profile(profile: str) -> dict:
+        if profile not in ("tr_micro", "global_whale"):
+            raise HTTPException(status_code=404, detail="Bilinmeyen ekonomi profili.")
+        cur = runtime.config_store.get()
+        updated = runtime.config_store.update(
+            cur.model_copy(
+                update={
+                    "economy_profile": profile,
+                    "gift_rules": build_economy_rules(profile),
+                }
+            )
+        )
+        payload = updated.model_dump(mode="json")
+        await runtime.bus.broadcast_all("config_update", payload)
+        return payload
+
+    @app.post("/api/teams/preset/{preset}", dependencies=[Depends(require_local_admin)])
+    async def apply_team_preset(preset: str) -> dict:
+        team_cfg = TEAM_PRESETS.get(preset)
+        if team_cfg is None:
+            raise HTTPException(status_code=404, detail="Bilinmeyen takım preseti.")
+        cur = runtime.config_store.get()
+        updated = runtime.config_store.update(cur.model_copy(update={"team_mode": team_cfg}))
+        payload = updated.model_dump(mode="json")
+        await runtime.bus.broadcast_all("config_update", payload)
+        return payload
+
+    @app.get("/api/highlights")
+    async def get_highlights() -> dict:
+        snap = runtime.state.get_snapshot()
+        return {"highlights": [h.model_dump(mode="json") for h in snap.highlights]}
+
+    @app.post("/api/moderation/action", dependencies=[Depends(require_local_admin)])
+    async def moderation_action(req: ModerationActionRequest) -> dict:
+        act = req.action.strip().lower()
+        if act not in ("ban", "unban", "shadow_mute", "unmute", "veto"):
+            raise HTTPException(status_code=400, detail="Geçersiz moderasyon aksiyonu.")
+        keys = runtime.state.apply_moderation(act, req.user_id, req.username)
+        snap = runtime.state.get_snapshot().model_dump(mode="json")
+        await runtime.bus.broadcast_control("state_snapshot", snap)
+        await runtime.bus.broadcast_overlay(
+            "moderation_redact",
+            {
+                "keys": keys,
+                "action": act,
+                "saboteurs": snap["saboteurs"],
+                "saviors": snap["saviors"],
+                "scars": snap["scars"],
+                "last_fall": snap["last_fall"],
+                "pinned_rival": snap["pinned_rival"],
+            },
+        )
+        return {"ok": True, "action": act, "snapshot": snap}
+
+    @app.post("/api/party/action")
+    async def party_action(req: PartyActionRequest) -> dict:
+        cfg = runtime.config_store.get()
+        if not isinstance(runtime.adapter, MockAdapter) and not cfg.allow_party_while_live:
+            raise HTTPException(
+                status_code=409,
+                detail="Canlı TikTok/TikFinity yayını aktifken Parti Modu kapalıdır.",
+            )
+        act = req.action.strip().lower()
+        if act not in ("push", "rescue", "like", "comment", "join_team"):
+            raise HTTPException(status_code=400, detail="Geçersiz parti aksiyonu.")
+
+        nick = (req.nickname or "Parti Oyuncusu").strip()[:24] or "Parti Oyuncusu"
+        uid = f"party_{nick.lower()}"
+        now = time.monotonic()
+        last_ts = runtime._party_cooldowns.get(f"{uid}:{act}", 0.0)
+        if (now - last_ts) < 0.8:
+            raise HTTPException(status_code=429, detail="Çok hızlı! 1 saniye bekleyin.")
+        runtime._party_cooldowns[f"{uid}:{act}"] = now
+        if len(runtime._party_cooldowns) > 500:
+            runtime._party_cooldowns.pop(next(iter(runtime._party_cooldowns)))
+
+        avatar = build_proxy_avatar_url("", nick)
+        if act == "like":
+            ev = NormalizedEvent(type=EventType.LIKE, user_id=uid, username=nick, nickname=nick, avatar_url=avatar, count=8)
+        elif act == "push":
+            ev = NormalizedEvent(type=EventType.GIFT, user_id=uid, username=nick, nickname=nick, avatar_url=avatar, gift_name="Rose", coins=1, count=1)
+        elif act == "rescue":
+            ev = NormalizedEvent(type=EventType.GIFT, user_id=uid, username=nick, nickname=nick, avatar_url=avatar, gift_name="Doughnut", coins=30, count=1)
+        elif act == "join_team":
+            cfg = runtime.config_store.get()
+            code = cfg.team_mode.left_code if req.team_side == "left" else cfg.team_mode.right_code
+            ev = NormalizedEvent(type=EventType.COMMENT, user_id=uid, username=nick, nickname=nick, avatar_url=avatar, comment_text=code)
+        else:
+            txt = (req.comment_text or "").strip()[:100]
+            if not txt:
+                raise HTTPException(status_code=400, detail="Yorum boş olamaz.")
+            ev = NormalizedEvent(type=EventType.COMMENT, user_id=uid, username=nick, nickname=nick, avatar_url=avatar, comment_text=txt)
+
+        enriched = await runtime.handle_event(ev)
+        if enriched is None:
+            raise HTTPException(status_code=403, detail="Bu kullanıcı engellenmiş.")
+        return {"ok": True, "event": enriched.model_dump(mode="json")}
+
     @app.get("/api/preflight")
     async def preflight() -> dict:
         cfg = runtime.config_store.get()
         snap = runtime.state.get_snapshot()
         tel = snap.telemetry
+        bad_cta = lint_policy_text(f"{cfg.cta_text} {cfg.stream_title} {snap.pinned_rival}")
+
         checks = [
             PreflightCheck(
                 key="server",
-                label="SkyClimb Sunucusu",
+                label="SkyClimb V3 Sunucusu",
                 ok=True,
-                detail="FastAPI + WebSocket aktif",
+                detail="FastAPI + Çökme Kurtarma aktif",
             ),
             PreflightCheck(
                 key="primary_overlay",
@@ -239,17 +402,30 @@ def create_app(config_path: Path = CONFIG_PATH) -> FastAPI:
                 key="fps",
                 label="Akıcılık (≥ 50 FPS)",
                 ok=bool(tel and tel.fps >= 50.0),
-                detail=(
-                    f"{tel.fps:.0f} FPS (p95: {tel.p95_ms:.1f}ms)"
-                    if tel
-                    else "Telemetri bekleniyor"
-                ),
+                detail=f"{tel.fps:.0f} FPS (p95: {tel.p95_ms:.1f}ms)" if tel else "Telemetri bekleniyor",
             ),
             PreflightCheck(
                 key="safe_zone",
                 label="TikTok Safe-Zone Rehberi Kapalı",
                 ok=not cfg.show_safe_zone,
                 detail="Kapalı (yayına hazır)" if not cfg.show_safe_zone else "Kırmızı rehber açık — yayından önce kapatın!",
+            ),
+            PreflightCheck(
+                key="policy_lint",
+                label="Politika & Kumar Kuralı Kontrolü",
+                ok=len(bad_cta) == 0,
+                detail="Temiz (riskli kelime yok)" if not bad_cta else f"Yasaklı kelime uyarısı: {', '.join(bad_cta)}",
+            ),
+            PreflightCheck(
+                key="moderation",
+                label="Küfür & Troll Koruması",
+                ok=cfg.default_profanity_filter or cfg.pfp_safe_mode,
+                detail=(
+                    "Aktif (Otomatik küfür/link filtresi"
+                    + (" + PFP Safe-Mode)" if cfg.pfp_safe_mode else ")")
+                    if (cfg.default_profanity_filter or cfg.pfp_safe_mode)
+                    else "Filtre kapalı"
+                ),
             ),
             PreflightCheck(
                 key="adapter",
@@ -259,17 +435,17 @@ def create_app(config_path: Path = CONFIG_PATH) -> FastAPI:
             ),
         ]
         report = PreflightReport(
-            ready=all(c.ok for c in checks[:4]),
+            ready=all(c.ok for c in checks[:5]),
             checks=checks,
         )
         return report.model_dump(mode="json")
 
-    @app.post("/api/adapter")
+    @app.post("/api/adapter", dependencies=[Depends(require_local_admin)])
     async def set_adapter(cfg: AdapterConfig) -> dict:
         st = await runtime.switch_adapter(cfg)
         return st.model_dump(mode="json")
 
-    @app.post("/api/mock/event")
+    @app.post("/api/mock/event", dependencies=[Depends(require_local_admin)])
     async def mock_event(req: MockEventRequest) -> dict:
         adapter = await runtime.ensure_mock_adapter()
         ev = await adapter.trigger_manual(req)
@@ -278,27 +454,31 @@ def create_app(config_path: Path = CONFIG_PATH) -> FastAPI:
             return recent[0].model_dump(mode="json")
         return runtime.state.enrich_gift_event(ev).model_dump(mode="json")
 
-    @app.post("/api/mock/stress")
+    @app.post("/api/mock/stress", dependencies=[Depends(require_local_admin)])
     async def mock_stress(req: StressRequest) -> dict:
         adapter = await runtime.ensure_mock_adapter()
         count = max(1, min(req.count, 300))
         await adapter.trigger_stress_test(count)
         return {"started": True, "count": count}
 
-    @app.post("/api/mock/demo")
+    @app.post("/api/mock/demo", dependencies=[Depends(require_local_admin)])
     async def mock_demo(req: DemoRequest) -> dict:
         adapter = await runtime.ensure_mock_adapter()
         st = await adapter.set_demo(req.enabled)
         return st.model_dump(mode="json")
 
-    @app.post("/api/game/action")
+    @app.post("/api/game/action", dependencies=[Depends(require_local_admin)])
     async def game_action(req: GameActionRequest) -> dict:
         action = req.action.strip()
         if action == "reset_round":
             runtime.state.reset_round()
             await runtime.bus.broadcast_overlay(
                 "control_action",
-                {"action": "reset_round", "reset_epoch": runtime.state.reset_epoch},
+                {
+                    "action": "reset_round",
+                    "reset_epoch": runtime.state.reset_epoch,
+                    "world_seed": runtime.state.world_seed,
+                },
             )
             await runtime.bus.broadcast_control(
                 "state_snapshot", runtime.state.get_snapshot().model_dump(mode="json")
@@ -329,6 +509,31 @@ def create_app(config_path: Path = CONFIG_PATH) -> FastAPI:
             await runtime.bus.broadcast_all("config_update", payload)
             return {"ok": True, "config": payload}
 
+        if action == "toggle_pfp_safe":
+            cur = runtime.config_store.get()
+            updated = runtime.config_store.update(
+                cur.model_copy(update={"pfp_safe_mode": not cur.pfp_safe_mode})
+            )
+            payload = updated.model_dump(mode="json")
+            if updated.pfp_safe_mode:
+                runtime.state.scrub_all_avatars()
+                snap = runtime.state.get_snapshot().model_dump(mode="json")
+                await runtime.bus.broadcast_control("state_snapshot", snap)
+                await runtime.bus.broadcast_overlay(
+                    "moderation_redact",
+                    {
+                        "keys": [],
+                        "action": "scrub_avatars",
+                        "saboteurs": snap["saboteurs"],
+                        "saviors": snap["saviors"],
+                        "scars": snap["scars"],
+                        "last_fall": snap["last_fall"],
+                        "pinned_rival": snap["pinned_rival"],
+                    },
+                )
+            await runtime.bus.broadcast_all("config_update", payload)
+            return {"ok": True, "config": payload}
+
         if action in ("pause", "resume", "panic_freeze"):
             paused = action != "resume"
             runtime.state.paused = paused
@@ -342,7 +547,11 @@ def create_app(config_path: Path = CONFIG_PATH) -> FastAPI:
 
         if action == "set_rival":
             cfg = runtime.config_store.get()
-            rival = mask_blocked_words((req.text or "").strip()[:40], cfg.blocked_words)
+            rival = sanitize_display_text(
+                (req.text or "").strip()[:40],
+                cfg.blocked_words,
+                default_filter=cfg.default_profanity_filter,
+            )
             runtime.state.pinned_rival = rival
             await runtime.bus.broadcast_all("control_action", {"action": "set_rival", "text": rival})
             return {"ok": True, "pinned_rival": rival}
@@ -393,6 +602,10 @@ def create_app(config_path: Path = CONFIG_PATH) -> FastAPI:
 
     @app.websocket("/ws/overlay")
     async def ws_overlay(websocket: WebSocket, role: str = "primary") -> None:
+        host = websocket.client.host if websocket.client else None
+        if not _is_local_client(host):
+            await websocket.close(code=1008)
+            return
         await websocket.accept()
         await runtime.bus.register_overlay(websocket)
         is_primary = await runtime.register_overlay_role(websocket, role)
@@ -429,15 +642,32 @@ def create_app(config_path: Path = CONFIG_PATH) -> FastAPI:
                 if mtype == "ping":
                     await websocket.send_json({"msg_type": "pong", "ts": msg.get("ts")})
                 elif mtype == "progress_sync":
-                    # Only accept progress from primary overlay (or fallback when no primary registered)
-                    if runtime.primary_ws is None or runtime.primary_ws is websocket:
+                    if runtime.primary_ws is websocket:
                         try:
                             sync = ProgressSyncPayload.model_validate(msg.get("data") or {})
-                            runtime.state.sync_progress(sync)
+                            accepted, epoch_mismatch = runtime.state.sync_progress(sync)
+                            if epoch_mismatch:
+                                # Self-heal stale OBS overlay after server restart/reset
+                                await websocket.send_json(
+                                    {
+                                        "msg_type": "state_snapshot",
+                                        "data": runtime.state.get_snapshot().model_dump(mode="json"),
+                                    }
+                                )
+                            elif accepted:
+                                added_hls = []
+                                if sync.new_highlight is not None:
+                                    added_hls.append(sync.new_highlight)
+                                if sync.new_highlights:
+                                    added_hls.extend(sync.new_highlights)
+                                for hl in added_hls:
+                                    await runtime.bus.broadcast_control(
+                                        "highlight_added", hl.model_dump(mode="json")
+                                    )
                         except ValidationError:
                             pass
                 elif mtype == "telemetry":
-                    if runtime.primary_ws is None or runtime.primary_ws is websocket:
+                    if runtime.primary_ws is websocket:
                         try:
                             tel = OverlayTelemetry.model_validate(msg.get("data") or {})
                             runtime.state.update_telemetry(tel)
@@ -454,6 +684,10 @@ def create_app(config_path: Path = CONFIG_PATH) -> FastAPI:
 
     @app.websocket("/ws/control")
     async def ws_control(websocket: WebSocket) -> None:
+        host = websocket.client.host if websocket.client else None
+        if not _is_local_client(host):
+            await websocket.close(code=1008)
+            return
         await websocket.accept()
         await runtime.bus.register_control(websocket)
         try:
@@ -496,9 +730,13 @@ def create_app(config_path: Path = CONFIG_PATH) -> FastAPI:
     async def serve_overlay_root() -> FileResponse:
         return FileResponse(FRONTEND_DIR / "overlay" / "index.html")
 
-    @app.get("/control")
+    @app.get("/control", dependencies=[Depends(require_local_admin)])
     async def serve_control_root() -> FileResponse:
         return FileResponse(FRONTEND_DIR / "control" / "index.html")
+
+    @app.get("/play")
+    async def serve_party_root() -> FileResponse:
+        return FileResponse(FRONTEND_DIR / "play" / "index.html")
 
     app.mount("/overlay", StaticFiles(directory=FRONTEND_DIR / "overlay"), name="overlay")
     app.mount("/control-assets", StaticFiles(directory=FRONTEND_DIR / "control"), name="control")

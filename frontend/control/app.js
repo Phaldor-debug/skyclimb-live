@@ -14,6 +14,14 @@
   let pingSentAt = 0;
   let stateRefreshTimer = null;
 
+  // Host Mic AFK Monitor state
+  let micStream = null;
+  let micCtx = null;
+  let micAnalyser = null;
+  let micData = null;
+  let micInterval = null;
+  let lastVoiceAt = 0;
+
   // Local unmuted sound pad (independent from muted preview iframe!)
   const localAudio = new window.SkyClimbAudio({ forceMuted: false });
 
@@ -60,10 +68,11 @@
     document.querySelectorAll(".rtab").forEach((t) => {
       t.classList.toggle("active", t.dataset.rtab === name);
     });
-    ["stats", "gifts", "config", "preflight"].forEach((id) => {
+    ["stats", "gifts", "config", "highlights", "preflight"].forEach((id) => {
       $(`rtab-${id}`).classList.toggle("hidden", id !== name);
     });
     if (name === "preflight") loadPreflight();
+    if (name === "highlights") loadHighlights();
   }
 
   function renderTelemetry(tel, snap) {
@@ -119,6 +128,50 @@
     }
   }
 
+  async function sendModeration(action, user_id, username) {
+    try {
+      const res = await api("/api/moderation/action", "POST", { action, user_id, username });
+      if (res.snapshot) renderSnapshot(res.snapshot);
+      const labels = {
+        ban: "🚫 Engellendi",
+        shadow_mute: "🔇 Gölge Susturuldu",
+        veto: "❌ İsim/Yara Temizlendi (Veto)",
+        unban: "Engel kaldırıldı",
+        unmute: "Susturma kaldırıldı",
+      };
+      showToast(`${labels[action] || action}: @${username || user_id}`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  function makeModButtons(user_id, username) {
+    const wrap = document.createElement("span");
+    wrap.style.display = "inline-flex";
+    wrap.style.gap = "3px";
+
+    const muteBtn = document.createElement("button");
+    muteBtn.className = "mod-btn";
+    muteBtn.textContent = "🔇";
+    muteBtn.title = "Gölge Sustur (Jeton sayılır, isim/avatar gizlenir)";
+    muteBtn.onclick = () => sendModeration("shadow_mute", user_id, username);
+
+    const banBtn = document.createElement("button");
+    banBtn.className = "mod-btn danger";
+    banBtn.textContent = "🚫";
+    banBtn.title = "Kullanıcıyı Engelle";
+    banBtn.onclick = () => sendModeration("ban", user_id, username);
+
+    const vetoBtn = document.createElement("button");
+    vetoBtn.className = "mod-btn danger";
+    vetoBtn.textContent = "❌";
+    vetoBtn.title = "Veto: Duvar yarası, taht ve akıştan temizle";
+    vetoBtn.onclick = () => sendModeration("veto", user_id, username);
+
+    wrap.append(muteBtn, banBtn, vetoBtn);
+    return wrap;
+  }
+
   function renderSnapshot(snap) {
     if (!snap) return;
     currentTowerLevel = snap.tower_level || 1;
@@ -135,12 +188,21 @@
     $("pinned-rival-label").textContent = rival ? `👑 Baş Düşman: @${rival}` : "👑 Baş Düşman: Yok";
     $("btn-clear-rival").classList.toggle("hidden", !rival);
 
+    const banCount = (snap.banned_users || []).length;
+    const muteCount = (snap.muted_users || []).length;
+    $("mod-counts").textContent =
+      banCount || muteCount ? `🚫 ${banCount} • 🔇 ${muteCount}` : "";
+
     renderBoard("list-saboteurs", snap.saboteurs || [], true);
     renderBoard("list-saviors", snap.saviors || [], false);
 
     const feed = $("event-feed");
     feed.innerHTML = "";
     (snap.recent_events || []).slice(0, 30).forEach((ev) => prependFeedItem(ev, false));
+
+    if (Array.isArray(snap.highlights)) {
+      renderHighlightsList(snap.highlights);
+    }
 
     renderTelemetry(snap.telemetry, snap);
 
@@ -171,7 +233,7 @@
       const rightWrap = document.createElement("span");
       rightWrap.style.display = "flex";
       rightWrap.style.alignItems = "center";
-      rightWrap.style.gap = "6px";
+      rightWrap.style.gap = "4px";
 
       const coinStrong = document.createElement("strong");
       coinStrong.textContent = `${entry.total_coins}🪙`;
@@ -179,7 +241,7 @@
 
       if (allowPin) {
         const pin = document.createElement("button");
-        pin.className = "pin-btn";
+        pin.className = "mod-btn pin-btn";
         pin.textContent = "👑";
         pin.title = "Baş Düşman Olarak Pinle";
         pin.onclick = async () => {
@@ -195,6 +257,7 @@
         rightWrap.appendChild(pin);
       }
 
+      rightWrap.appendChild(makeModButtons(entry.user_id, entry.username));
       li.appendChild(nameSpan);
       li.appendChild(rightWrap);
       ul.appendChild(li);
@@ -206,6 +269,7 @@
     if (ev.type === "like") return `❤️ ${ev.nickname}: +${ev.count} beğeni`;
     if (ev.type === "comment") return `💬 ${ev.nickname}: ${ev.comment_text}`;
     if (ev.type === "follow") return `⭐ ${ev.nickname} takip etti!`;
+    if (ev.type === "share") return `🔁 ${ev.nickname} yayını paylaştı!`;
     return `${ev.type}: ${ev.nickname}`;
   }
 
@@ -215,13 +279,23 @@
     li.className = ev.type || "";
     const left = document.createElement("span");
     left.textContent = formatEventText(ev);
+
     const right = document.createElement("span");
-    right.style.color = "#64748b";
-    right.textContent = new Date((ev.timestamp || Date.now() / 1000) * 1000).toLocaleTimeString("tr-TR", {
+    right.className = "feed-right";
+
+    const timeSpan = document.createElement("span");
+    timeSpan.className = "feed-time";
+    timeSpan.textContent = new Date((ev.timestamp || Date.now() / 1000) * 1000).toLocaleTimeString("tr-TR", {
       hour: "2-digit",
       minute: "2-digit",
       second: "2-digit",
     });
+
+    right.appendChild(timeSpan);
+    if (ev.user_id && ev.user_id !== "anon") {
+      right.appendChild(makeModButtons(ev.user_id, ev.username));
+    }
+
     li.appendChild(left);
     li.appendChild(right);
     if (cap) {
@@ -232,11 +306,63 @@
     }
   }
 
+  function renderHighlightsList(items) {
+    const ul = $("highlights-list");
+    if (!ul) return;
+    ul.innerHTML = "";
+    if (!items || !items.length) {
+      const li = document.createElement("li");
+      li.innerHTML = `<div><div class="hl-title">Henüz viral an yakalanmadı</div><div class="hl-sub">85m+ düşüş, son saniye roket kurtarışı veya 100m zafer olduğunda buraya hazır Reels/Shorts başlığı düşer.</div></div>`;
+      ul.appendChild(li);
+      return;
+    }
+    items.forEach((hl) => {
+      const li = document.createElement("li");
+      const info = document.createElement("div");
+      const title = document.createElement("div");
+      title.className = "hl-title";
+      title.textContent = hl.title || "Viral An";
+      const sub = document.createElement("div");
+      sub.className = "hl-sub";
+      const clock = new Date((hl.timestamp || Date.now() / 1000) * 1000).toLocaleTimeString("tr-TR");
+      sub.textContent = `${hl.subtitle || ""} • ${Number(hl.meters || 0).toFixed(1)}m • ${clock}`;
+      info.append(title, sub);
+
+      const copyBtn = document.createElement("button");
+      copyBtn.className = "btn btn-outline btn-sm";
+      copyBtn.textContent = "📋 Kopyala";
+      copyBtn.onclick = async () => {
+        const caption = `${hl.title} — ${hl.subtitle} #skyclimb #tiktoklive #oyun`;
+        try {
+          await navigator.clipboard.writeText(caption);
+          showToast("📋 Viral klip başlığı kopyalandı!");
+        } catch (_e) {
+          showToast(caption);
+        }
+      };
+
+      li.append(info, copyBtn);
+      ul.appendChild(li);
+    });
+  }
+
+  async function loadHighlights() {
+    try {
+      const data = await api("/api/highlights");
+      renderHighlightsList(data.highlights || []);
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
   function renderGiftRulesTable(rules) {
     const tbody = $("gift-rules-body");
     tbody.innerHTML = "";
     (rules || []).forEach((rule, idx) => {
       const tr = document.createElement("tr");
+      tr.dataset.giftId = rule.gift_id != null ? String(rule.gift_id) : "";
+      tr.dataset.displayLabel = rule.display_label || "";
+      tr.dataset.icon = rule.icon || "🎁";
 
       const tdEn = document.createElement("td");
       const chk = document.createElement("input");
@@ -286,7 +412,7 @@
       inpPow.max = "10";
       inpPow.step = "0.1";
       inpPow.value = rule.power || 1.0;
-      inpPow.style.width = "60px";
+      inpPow.style.width = "58px";
       inpPow.dataset.field = "power";
       tdPow.appendChild(inpPow);
 
@@ -314,32 +440,52 @@
 
   function collectGiftRulesFromTable() {
     const rows = Array.from($("gift-rules-body").querySelectorAll("tr"));
-    return rows.map((tr, i) => {
-      const existing = (currentConfig && currentConfig.gift_rules[i]) || {};
+    return rows.map((tr) => {
       const gName = tr.querySelector('[data-field="gift_name"]').value.trim() || "Gift";
+      const gidRaw = tr.dataset.giftId;
+      const gid = gidRaw && !Number.isNaN(Number(gidRaw)) ? Number(gidRaw) : null;
       return {
         gift_name: gName,
-        display_label: existing.display_label || gName,
-        icon: existing.icon || "🎁",
+        display_label: tr.dataset.displayLabel || gName,
+        icon: tr.dataset.icon || "🎁",
         coins: Math.max(1, Number(tr.querySelector('[data-field="coins"]').value) || 1),
         effect: tr.querySelector('[data-field="effect"]').value,
         power: Math.max(0.2, Math.min(10, Number(tr.querySelector('[data-field="power"]').value) || 1.0)),
         enabled: tr.querySelector('[data-field="enabled"]').checked,
-        gift_id: existing.gift_id || null,
+        gift_id: gid,
       };
     });
   }
 
-  function applyConfigToForm(cfg, force = false) {
+  function applyConfigToForm(cfg, force = false, scope = "all") {
     if (!cfg) return;
     currentConfig = cfg;
     $("btn-safezone-toggle").classList.toggle("active", Boolean(cfg.show_safe_zone));
-    if (!giftsDirty || force) {
+    const pfpBtn = $("btn-pfp-safe-toggle");
+    if (pfpBtn) {
+      pfpBtn.classList.toggle("active", Boolean(cfg.pfp_safe_mode));
+      pfpBtn.textContent = cfg.pfp_safe_mode ? "🛡️ PFP Kalkan: AÇIK" : "🛡️ PFP Kalkan";
+    }
+
+    if ((scope === "all" || scope === "gifts") && (!giftsDirty || force)) {
       renderGiftRulesTable(cfg.gift_rules || []);
     }
 
-    if (formDirty && !force) return;
+    document.querySelectorAll(".preset-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.preset === cfg.chaos_preset);
+    });
+    document.querySelectorAll(".econ-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.economy === cfg.economy_profile);
+    });
+    const activeTeamPreset = (cfg.team_mode && cfg.team_mode.preset) || "sabotage_vs_rescue";
+    document.querySelectorAll(".team-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.team === activeTeamPreset);
+    });
 
+    if ((scope !== "all" && scope !== "form") || (formDirty && !force)) return;
+
+    $("cfg-language").value = cfg.language || "tr";
+    $("cfg-streamer").value = cfg.streamer_name || "Yayıncı";
     $("cfg-cta").value = cfg.cta_text || "";
     $("cfg-theme").value = cfg.theme_override || "auto";
     $("cfg-fx").value = cfg.fx_quality || "high";
@@ -353,13 +499,16 @@
     $("cfg-mus-lbl").textContent = `${Math.round((cfg.music_volume ?? 0.35) * 100)}%`;
     $("cfg-ambient").checked = Boolean(cfg.ambient_music);
     $("cfg-muted").checked = Boolean(cfg.muted);
+    $("cfg-ego-blips").checked = cfg.ego_voice_blips !== false;
+    $("cfg-idle-hazards").checked = cfg.idle_hazards_enabled !== false;
+    $("cfg-free-chat").checked = cfg.free_chat_commands !== false;
     $("cfg-boss-pierce").checked = cfg.boss_pierces_shield !== false;
     $("cfg-photo-safe").checked = cfg.photosensitive_safe !== false;
+    $("cfg-default-profanity").checked = cfg.default_profanity_filter !== false;
+    $("cfg-hide-low-pfp").checked = Boolean(cfg.hide_low_coin_pfp);
+    $("cfg-auto-fps").checked = cfg.auto_fps_guard !== false;
     $("cfg-blocked").value = (cfg.blocked_words || []).join(", ");
 
-    document.querySelectorAll(".preset-btn").forEach((b) => {
-      b.classList.toggle("active", b.dataset.preset === cfg.chaos_preset);
-    });
     localAudio.setConfig(cfg);
   }
 
@@ -399,10 +548,65 @@
       like: { type: "like", username, nickname: username, count: 15 },
       comment: { type: "comment", username, nickname: username, comment_text: commentText },
       follow: { type: "follow", username, nickname: username },
+      share: { type: "share", username, nickname: username },
     };
     const payload = map[kind];
     if (!payload) return;
     await api("/api/mock/event", "POST", payload);
+  }
+
+  async function toggleMicMonitor() {
+    const btn = $("btn-mic-afk");
+    const warn = $("tel-mic-warn");
+    if (micInterval) {
+      clearInterval(micInterval);
+      micInterval = null;
+      if (micStream) micStream.getTracks().forEach((t) => t.stop());
+      micStream = null;
+      if (micCtx) micCtx.close().catch(() => {});
+      micCtx = null;
+      btn.textContent = "🎤 Mik: KAPALI";
+      btn.classList.remove("active");
+      warn.classList.add("hidden");
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showToast("⚠️ Bu tarayıcı mikrofon erişimini desteklemiyor.");
+      return;
+    }
+    try {
+      micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      micCtx = new Ctx();
+      const src = micCtx.createMediaStreamSource(micStream);
+      micAnalyser = micCtx.createAnalyser();
+      micAnalyser.fftSize = 256;
+      src.connect(micAnalyser);
+      micData = new Uint8Array(micAnalyser.frequencyBinCount);
+      lastVoiceAt = Date.now();
+      btn.textContent = "🎤 Mik: AKTİF";
+      btn.classList.add("active");
+
+      micInterval = setInterval(() => {
+        if (!micAnalyser || !micData) return;
+        micAnalyser.getByteTimeDomainData(micData);
+        let peak = 0;
+        for (let i = 0; i < micData.length; i++) {
+          const v = Math.abs(micData[i] - 128);
+          if (v > peak) peak = v;
+        }
+        if (peak > 8) {
+          lastVoiceAt = Date.now();
+          warn.classList.add("hidden");
+        } else if (activeAdapterMode !== "mock" && Date.now() - lastVoiceAt > 90000) {
+          warn.classList.remove("hidden");
+          warn.classList.add("err");
+        }
+      }, 1000);
+      showToast("🎤 AFK Sessizlik Koruması aktif!");
+    } catch (_err) {
+      showToast("⚠️ Mikrofon izni verilmedi.");
+    }
   }
 
   // Tab bindings
@@ -414,7 +618,29 @@
   });
 
   // Mark config form dirty when user edits fields
-  ["cfg-cta", "cfg-theme", "cfg-fx", "cfg-climb-sec", "cfg-drop-min", "cfg-drop-max", "cfg-sfx-vol", "cfg-mus-vol", "cfg-ambient", "cfg-muted", "cfg-boss-pierce", "cfg-photo-safe", "cfg-blocked"].forEach((id) => {
+  [
+    "cfg-language",
+    "cfg-streamer",
+    "cfg-cta",
+    "cfg-theme",
+    "cfg-fx",
+    "cfg-climb-sec",
+    "cfg-drop-min",
+    "cfg-drop-max",
+    "cfg-sfx-vol",
+    "cfg-mus-vol",
+    "cfg-ambient",
+    "cfg-muted",
+    "cfg-ego-blips",
+    "cfg-idle-hazards",
+    "cfg-free-chat",
+    "cfg-boss-pierce",
+    "cfg-photo-safe",
+    "cfg-default-profanity",
+    "cfg-hide-low-pfp",
+    "cfg-auto-fps",
+    "cfg-blocked",
+  ].forEach((id) => {
     $(id).addEventListener("input", () => {
       formDirty = true;
       $("dirty-indicator").textContent = "Kaydedilmemiş değişiklikler var *";
@@ -449,6 +675,14 @@
       }
     });
   });
+
+  $("btn-phone-scale-toggle").addEventListener("click", () => {
+    const frame = $("phone-frame");
+    const active = frame.classList.toggle("thumb-test");
+    $("btn-phone-scale-toggle").classList.toggle("active", active);
+  });
+
+  $("btn-mic-afk").addEventListener("click", toggleMicMonitor);
 
   $("btn-stress").addEventListener("click", async () => {
     if (activeAdapterMode !== "mock") {
@@ -502,6 +736,16 @@
     }
   });
 
+  $("btn-pfp-safe-toggle").addEventListener("click", async () => {
+    try {
+      const res = await api("/api/game/action", "POST", { action: "toggle_pfp_safe" });
+      applyConfigToForm(res.config, false);
+      showToast(res.config.pfp_safe_mode ? "🛡️ PFP Kalkanı AÇILDI (Tüm avatarlar güvenli baş harf)" : "🛡️ PFP Kalkanı kapatıldı");
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
   $("btn-reset-round").addEventListener("click", async () => {
     try {
       await api("/api/game/action", "POST", { action: "reset_round" });
@@ -512,7 +756,7 @@
   });
 
   $("btn-reset-session").addEventListener("click", async () => {
-    if (!window.confirm("Tüm oturum jetonları, rekorlar ve liderlik tablosu sıfırlanacak. Emin misiniz?")) return;
+    if (!window.confirm("Tüm oturum jetonları, duvar yaraları, rekorlar ve liderlik tablosu sıfırlanacak. Emin misiniz?")) return;
     try {
       await api("/api/game/action", "POST", { action: "reset_session" });
       const snap = await api("/api/state");
@@ -563,6 +807,31 @@
     });
   });
 
+  document.querySelectorAll(".econ-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        const cfg = await api(`/api/economy/${btn.dataset.economy}`, "POST");
+        giftsDirty = false;
+        applyConfigToForm(cfg, true);
+        showToast(`💰 Ekonomi güncellendi: ${btn.textContent.trim()}`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  });
+
+  document.querySelectorAll(".team-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        const cfg = await api(`/api/teams/preset/${btn.dataset.team}`, "POST");
+        applyConfigToForm(cfg, true);
+        showToast(`⚔️ Takım modu: ${btn.textContent.trim()}`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  });
+
   $("btn-save-config").addEventListener("click", async () => {
     if (!currentConfig) {
       showToast("Ayarlar henüz yüklenmedi");
@@ -574,6 +843,8 @@
       .filter(Boolean);
     const nextCfg = {
       ...currentConfig,
+      language: $("cfg-language").value,
+      streamer_name: $("cfg-streamer").value.trim() || "Yayıncı",
       cta_text: $("cfg-cta").value.trim() || currentConfig.cta_text,
       theme_override: $("cfg-theme").value,
       fx_quality: $("cfg-fx").value,
@@ -585,15 +856,21 @@
       music_volume: Number($("cfg-mus-vol").value),
       ambient_music: $("cfg-ambient").checked,
       muted: $("cfg-muted").checked,
+      ego_voice_blips: $("cfg-ego-blips").checked,
+      idle_hazards_enabled: $("cfg-idle-hazards").checked,
+      free_chat_commands: $("cfg-free-chat").checked,
       boss_pierces_shield: $("cfg-boss-pierce").checked,
       photosensitive_safe: $("cfg-photo-safe").checked,
+      default_profanity_filter: $("cfg-default-profanity").checked,
+      hide_low_coin_pfp: $("cfg-hide-low-pfp").checked,
+      auto_fps_guard: $("cfg-auto-fps").checked,
       blocked_words: blocked,
     };
     try {
       const saved = await api("/api/config", "PUT", nextCfg);
       formDirty = false;
       $("dirty-indicator").textContent = "Tüm ayarlar güncel";
-      applyConfigToForm(saved, true);
+      applyConfigToForm(saved, true, "form");
       showToast("💾 Ayarlar kaydedildi ve yayına aktarıldı");
     } catch (err) {
       showToast(`Ayar hatası: ${err.message}`);
@@ -623,7 +900,7 @@
       const updated = { ...currentConfig, gift_rules: collectGiftRulesFromTable() };
       const saved = await api("/api/config", "PUT", updated);
       giftsDirty = false;
-      applyConfigToForm(saved, true);
+      applyConfigToForm(saved, true, "gifts");
       showToast("🎁 Hediye kuralları kaydedildi!");
     } catch (err) {
       showToast(err.message);
@@ -631,6 +908,7 @@
   });
 
   $("btn-refresh-preflight").addEventListener("click", loadPreflight);
+  $("btn-refresh-highlights").addEventListener("click", loadHighlights);
 
   $("btn-copy-obs").addEventListener("click", async () => {
     const url = `${window.location.origin}/`;
@@ -639,6 +917,17 @@
       showToast(`📋 OBS URL kopyalandı: ${url}`);
     } catch (_err) {
       showToast(`OBS URL: ${url}`);
+    }
+  });
+
+  const partyUrl = `${window.location.origin}/play`;
+  if ($("party-url-text")) $("party-url-text").textContent = partyUrl;
+  $("btn-copy-party").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(partyUrl);
+      showToast(`📋 Parti Modu URL kopyalandı: ${partyUrl}`);
+    } catch (_err) {
+      showToast(`Parti URL: ${partyUrl}`);
     }
   });
 
@@ -651,7 +940,7 @@
       else if (sfx === "hit") localAudio.playHit("sabotage_small");
       else if (sfx === "deflect") localAudio.playShieldDeflect();
       else if (sfx === "jetpack") localAudio.playJetpack();
-      else if (sfx === "checkpoint") localAudio.playCheckpoint();
+      else if (sfx === "blip") localAudio.playVoiceBlip("smug");
       else if (sfx === "victory") localAudio.playVictory();
     });
   });
@@ -708,20 +997,23 @@
         renderAdapterStatus(msg.data);
       } else if (msg.msg_type === "telemetry") {
         renderTelemetry(msg.data, null);
+      } else if (msg.msg_type === "highlight_added") {
+        loadHighlights();
       } else if (msg.msg_type === "event") {
         prependFeedItem(msg.data, true);
-        // Debounced live counters update (avoids 40 parallel GETs during 100-Rose bursts!)
         if (!stateRefreshTimer) {
           stateRefreshTimer = setTimeout(() => {
             stateRefreshTimer = null;
-            api("/api/state").then((snap) => {
-              currentTowerLevel = snap.tower_level || 1;
-              $("stat-coins").textContent = String(snap.total_coins || 0);
-              $("stat-counts").textContent = `${snap.total_gifts || 0} / ${snap.total_likes || 0}`;
-              $("stat-wins").textContent = `${snap.wins_count || 0} 🏆 / ${Number(snap.highest_meters || 0).toFixed(0)}m`;
-              renderBoard("list-saboteurs", snap.saboteurs || [], true);
-              renderBoard("list-saviors", snap.saviors || [], false);
-            }).catch(() => {});
+            api("/api/state")
+              .then((snap) => {
+                currentTowerLevel = snap.tower_level || 1;
+                $("stat-coins").textContent = String(snap.total_coins || 0);
+                $("stat-counts").textContent = `${snap.total_gifts || 0} / ${snap.total_likes || 0}`;
+                $("stat-wins").textContent = `${snap.wins_count || 0} 🏆 / ${Number(snap.highest_meters || 0).toFixed(0)}m`;
+                renderBoard("list-saboteurs", snap.saboteurs || [], true);
+                renderBoard("list-saviors", snap.saviors || [], false);
+              })
+              .catch(() => {});
           }, 450);
         }
       }

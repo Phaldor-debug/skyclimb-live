@@ -250,9 +250,8 @@ class TikTokLiveAdapter(BaseAdapter):
                     self._detail = f"@{self.username} şu an canlı yayında değil. {int(backoff)}sn sonra tekrar kontrol edilecek."
                 elif "429" in err_msg or "rate" in err_msg.lower():
                     self._state = "error"
-                    self._detail = "EulerStream hız limiti (429). Ücretsiz EulerStream API anahtarı girin veya TikFinity kullanın."
-                    await self.on_status(self.status())
-                    break
+                    backoff = 60.0
+                    self._detail = "EulerStream hız limiti (429). 60sn sonra tekrar denenecek (ücretsiz EulerStream anahtarı veya TikFinity önerilir)."
                 else:
                     self._state = "reconnecting"
                     self._detail = f"Bağlantı hatası ({err_name}): {err_msg[:110]}"

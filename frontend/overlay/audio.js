@@ -152,7 +152,7 @@ class SoundEngine {
   _canPlay(key, cooldownMs) {
     if (this.muted) return false;
     const ctx = this._ensureCtx(false);
-    if (!ctx) return false;
+    if (!ctx || ctx.state !== "running") return false;
 
     const nowMs = performance.now();
     const prev = this.lastPlayed.get(key) || 0;
@@ -366,10 +366,26 @@ class SoundEngine {
     this._osc("hb", { type: "sine", f1: 76, f2: 52, dur: 0.11, gain: 0.18, delay: 0.16 });
   }
 
+  playVoiceBlip(mood = "normal") {
+    if (!this._canPlay("blip", 220)) return;
+    const base = mood === "panic" ? 560 : mood === "hype" ? 480 : mood === "smug" ? 360 : 420;
+    for (let i = 0; i < 3; i++) {
+      const f = base * (1 + ((i * 7) % 5) * 0.07);
+      this._osc("blip", {
+        type: "triangle",
+        f1: f,
+        f2: f * (mood === "panic" ? 1.15 : 0.94),
+        dur: 0.048,
+        gain: 0.11,
+        delay: i * 0.055,
+      });
+    }
+  }
+
   updateMusic(meters = 0, feverActive = false, paused = false) {
     if (!this.ambientMusic || this.muted || paused) return;
     const ctx = this._ensureCtx(false);
-    if (!ctx) return;
+    if (!ctx || ctx.state !== "running") return;
 
     const now = ctx.currentTime;
     if (this.musicNextNoteTime < now - 0.2) {

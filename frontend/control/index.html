@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SkyClimb V2 — Yayıncı Stüdyosu</title>
+  <title>SkyClimb V3 — Yayıncı Stüdyosu</title>
   <link rel="stylesheet" href="/control-assets/style.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="logo">🏔️ SkyClimb V2</span>
-      <span class="subtitle">Sabotaj Kulesi — Yayın Stüdyosu</span>
+      <span class="logo">🏔️ SkyClimb V3</span>
+      <span class="subtitle">EGO Sabotaj Kulesi — Yayın Stüdyosu</span>
     </div>
 
     <div class="telemetry-strip">
@@ -20,12 +20,15 @@
       <span class="tel-pill" id="tel-rtt">RTT: —</span>
       <span class="tel-pill" id="tel-lease">OBS: Bekleniyor</span>
       <span class="tel-pill" id="tel-audio">Ses: —</span>
+      <span class="tel-pill hidden" id="tel-mic-warn">🎤 Sessiz (90sn+)</span>
     </div>
 
     <div class="top-actions">
       <span id="adapter-badge" class="badge">MOCK • Hazır</span>
-      <button id="btn-copy-obs" class="btn btn-outline">📋 OBS URL</button>
-      <a href="/" target="_blank" class="btn btn-primary">📺 Tam Ekran</a>
+      <button id="btn-mic-afk" class="btn btn-outline btn-sm" title="Canlı yayında sessiz kalınca uyarır">🎤 Mik: KAPALI</button>
+      <a href="/play" target="_blank" class="btn btn-outline btn-sm">🎉 Parti</a>
+      <button id="btn-copy-obs" class="btn btn-outline btn-sm">📋 OBS URL</button>
+      <a href="/" target="_blank" class="btn btn-primary btn-sm">📺 Tam Ekran</a>
     </div>
   </header>
 
@@ -34,9 +37,9 @@
     <section class="panel preview-panel">
       <div class="panel-head">
         <h2>9:16 Canlı Önizleme</h2>
-        <span class="hint">1080×1920</span>
+        <button id="btn-phone-scale-toggle" class="btn btn-outline btn-sm" title="6 inç telefon küçük ekran testi (390×693)">📱 390px Test</button>
       </div>
-      <div class="phone-frame">
+      <div id="phone-frame" class="phone-frame">
         <iframe id="preview-frame" src="/?muted=1&preview=1" title="SkyClimb Önizleme"></iframe>
       </div>
 
@@ -44,8 +47,9 @@
         <button id="btn-demo-toggle" class="btn btn-accent">▶️ Demo: KAPALI</button>
         <button id="btn-pause-toggle" class="btn btn-outline">⏸️ Duraklat</button>
         <button id="btn-safezone-toggle" class="btn btn-outline">📐 Safe-Zone</button>
-        <button id="btn-panic-freeze" class="btn btn-danger">🛑 Panik Dondur</button>
+        <button id="btn-pfp-safe-toggle" class="btn btn-outline" title="Uygunsuz profil fotoğraflarına karşı tüm avatarları baş harf SVG yapar">🛡️ PFP Kalkan</button>
       </div>
+      <button id="btn-panic-freeze" class="btn btn-danger full-w">🛑 Panik Dondur (Fırtına Temizle)</button>
 
       <div class="studio-jumps">
         <div class="subhead">⚡ Stüdyo Test Zıplamaları</div>
@@ -76,7 +80,7 @@
         </div>
 
         <div id="mode-mock" class="mode-box">
-          <p class="desc">Yayına çıkmadan önce tüm hediye, kombo, beğeni ve stres testlerini güvenle deneyin.</p>
+          <p class="desc">Yayına çıkmadan önce tüm hediye, kombo, beğeni ve stres testlerini güvenle deneyin. Takipçi şartı olmadan hemen oynamak için <strong>/play</strong> Parti Modunu kullanabilirsiniz.</p>
         </div>
         <div id="mode-tikfinity" class="mode-box hidden">
           <label class="field">
@@ -109,7 +113,7 @@
 
         <div class="sim-user-row">
           <input id="sim-username" type="text" value="ayse_kralice" placeholder="Kullanıcı adı" />
-          <input id="sim-comment" type="text" value="90m'de düşüreceğim 😂" placeholder="Test yorumu" />
+          <input id="sim-comment" type="text" value="90m'de düşüreceğim 😂" placeholder="Test yorumu (!it / !tut)" />
           <select id="sim-combo" title="Hediye kombo adedi">
             <option value="1">x1</option>
             <option value="5">x5</option>
@@ -119,7 +123,7 @@
         </div>
 
         <div class="sim-grid">
-          <button class="sim-btn sim-sabotage" data-sim="rose"><span class="kbd">1</span> 🌹 Gül (Sabotaj)</button>
+          <button class="sim-btn sim-sabotage" data-sim="rose"><span class="kbd">1</span> 🌹 Gül (1🪙)</button>
           <button class="sim-btn sim-rescue" data-sim="donut"><span class="kbd">2</span> 🍩 Donut (Roket)</button>
           <button class="sim-btn sim-rescue" data-sim="elevator"><span class="kbd">3</span> 💎 Parfüm (Asansör)</button>
           <button class="sim-btn sim-boss" data-sim="galaxy"><span class="kbd">4</span> 🌌 Galaksi (Boss)</button>
@@ -128,14 +132,15 @@
         </div>
 
         <div class="dual-actions">
-          <button class="btn btn-outline" data-sim="follow">⭐ Takip Et Testi</button>
-          <button id="btn-stress" class="btn btn-stress"><span class="kbd">7</span> 🔥 STRES TESTİ (100 Gül)</button>
+          <button class="btn btn-outline btn-sm" data-sim="follow">⭐ Takip</button>
+          <button class="btn btn-outline btn-sm" data-sim="share">🔁 Paylaş</button>
+          <button id="btn-stress" class="btn btn-stress"><span class="kbd">7</span> 🔥 100 Gül Stres</button>
         </div>
       </div>
 
       <div class="panel">
         <div class="panel-head">
-          <h2>🔊 Bağımsız Ses Test Pad'i</h2>
+          <h2>🔊 Bağımsız Ses & EGO Test Pad'i</h2>
           <button id="btn-obs-sound" class="btn btn-outline btn-sm">📺 OBS'de Ses Çal</button>
         </div>
         <div class="sound-grid">
@@ -143,22 +148,23 @@
           <button class="btn btn-outline btn-sm" data-sfx="hit">💥 Darbe</button>
           <button class="btn btn-outline btn-sm" data-sfx="deflect">🛡️ Kalkan</button>
           <button class="btn btn-outline btn-sm" data-sfx="jetpack">🚀 Roket</button>
-          <button class="btn btn-outline btn-sm" data-sfx="checkpoint">🔒 Checkpoint</button>
+          <button class="btn btn-outline btn-sm" data-sfx="blip">🗣️ EGO Ses</button>
           <button class="btn btn-outline btn-sm" data-sfx="victory">🏆 Zafer</button>
         </div>
       </div>
     </section>
 
-    <!-- SAĞ KOLON: 4 Sekmeli Stüdyo Yönetimi -->
+    <!-- SAĞ KOLON: 5 Sekmeli Stüdyo Yönetimi -->
     <section class="panel right-tabs-panel">
-      <div class="tabs tabs-4" role="tablist">
-        <button class="rtab active" data-rtab="stats">📊 İstatistik</button>
-        <button class="rtab" data-rtab="gifts">🎁 Hediyeler</button>
-        <button class="rtab" data-rtab="config">⚙️ Oyun & Preset</button>
-        <button class="rtab" data-rtab="preflight">✅ Ön Uçuş</button>
+      <div class="tabs tabs-5" role="tablist">
+        <button class="rtab active" data-rtab="stats">📊 Akış</button>
+        <button class="rtab" data-rtab="gifts">🎁 Hediye</button>
+        <button class="rtab" data-rtab="config">⚙️ Oyun</button>
+        <button class="rtab" data-rtab="highlights">🎬 Anlar</button>
+        <button class="rtab" data-rtab="preflight">✅ Kontrol</button>
       </div>
 
-      <!-- Sekme 1: İstatistikler, Rakip Pinleme & Akış -->
+      <!-- Sekme 1: İstatistikler, Moderasyon, Rakip Pinleme & Akış -->
       <div id="rtab-stats" class="rtab-body">
         <div class="stats-grid">
           <div class="stat-card">
@@ -181,7 +187,10 @@
 
         <div class="rival-bar">
           <span id="pinned-rival-label">👑 Baş Düşman: Yok</span>
-          <button id="btn-clear-rival" class="btn btn-outline btn-sm hidden">Kaldır</button>
+          <div class="dual-actions">
+            <span id="mod-counts" class="hint"></span>
+            <button id="btn-clear-rival" class="btn btn-outline btn-sm hidden">Kaldır</button>
+          </div>
         </div>
 
         <div class="leaders-split">
@@ -195,7 +204,7 @@
           </div>
         </div>
 
-        <div class="subhead">Canlı Olay Akışı (Son 30)</div>
+        <div class="subhead">Canlı Olay Akışı & 1-Tık Moderasyon (🔇 Gölge Sustur • 🚫 Ban • ❌ Veto)</div>
         <ul id="event-feed" class="event-feed"></ul>
       </div>
 
@@ -205,7 +214,7 @@
           <span class="hint">Hediyeleri canlı düzenleyin; değişiklikler anında oyuna yansır.</span>
           <div class="dual-actions">
             <button id="btn-add-gift" class="btn btn-outline btn-sm">➕ Kural Ekle</button>
-            <button id="btn-save-gifts" class="btn btn-primary btn-sm">💾 Kuralları Kaydet</button>
+            <button id="btn-save-gifts" class="btn btn-primary btn-sm">💾 Kaydet</button>
           </div>
         </div>
         <div class="table-wrap">
@@ -225,14 +234,26 @@
         </div>
       </div>
 
-      <!-- Sekme 3: Kaos Presetleri, CTA, Moderasyon & Ses -->
+      <!-- Sekme 3: Dil, Ekonomi, Takım/Derbi, Kaos Presetleri & Moderasyon -->
       <div id="rtab-config" class="rtab-body hidden">
         <div class="panel-head">
           <span class="hint" id="dirty-indicator">Tüm ayarlar güncel</span>
           <button id="btn-save-config" class="btn btn-primary btn-sm">💾 Ayarları Kaydet</button>
         </div>
 
-        <div class="subhead">⚡ Tek Tık Kaos Presetleri</div>
+        <div class="subhead">🌍 Ekonomi Profili & Takım / Derbi Modu (Tek Tık)</div>
+        <div class="preset-row">
+          <button class="btn btn-outline btn-sm econ-btn" data-economy="tr_micro">🇹🇷 TR Mikro (100🪙 Boss)</button>
+          <button class="btn btn-outline btn-sm econ-btn" data-economy="global_whale">🌍 Global (1000🪙 Boss)</button>
+        </div>
+        <div class="preset-row">
+          <button class="btn btn-outline btn-sm team-btn" data-team="sabotage_vs_rescue">😈 Sabotaj vs Kurtar</button>
+          <button class="btn btn-outline btn-sm team-btn" data-team="gs_fb">🦁 GS vs FB 🐤</button>
+          <button class="btn btn-outline btn-sm team-btn" data-team="tr_global">🇹🇷 TR vs GLOBAL 🌍</button>
+          <button class="btn btn-outline btn-sm team-btn" data-team="kiz_erkek">💖 Kızlar vs Erkekler ⚡</button>
+        </div>
+
+        <div class="subhead">⚡ Kaos Presetleri</div>
         <div class="preset-row">
           <button class="btn btn-outline btn-sm preset-btn" data-preset="sakin">🌿 Sakin</button>
           <button class="btn btn-outline btn-sm preset-btn" data-preset="normal">⚖️ Normal</button>
@@ -242,9 +263,24 @@
         </div>
 
         <div class="config-grid">
+          <div class="two-col">
+            <label class="field">
+              <span>Yayın Dili (Overlay)</span>
+              <select id="cfg-language">
+                <option value="tr">🇹🇷 Türkçe</option>
+                <option value="en">🇬🇧 English (Global)</option>
+                <option value="icon">🌐 Sadece İkon (Dilsiz)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Yayıncı Adı (EGO Seslenir)</span>
+              <input id="cfg-streamer" type="text" maxlength="32" placeholder="Yayıncı" />
+            </label>
+          </div>
+
           <label class="field">
             <span>Üst CTA Çağrı Metni (Ekranda Görünür)</span>
-            <input id="cfg-cta" type="text" maxlength="90" />
+            <input id="cfg-cta" type="text" maxlength="110" />
           </label>
 
           <div class="two-col">
@@ -293,20 +329,46 @@
           </div>
 
           <div class="checks-row">
-            <label class="chk"><input id="cfg-ambient" type="checkbox" /> Prosedürel Müzik</label>
+            <label class="chk"><input id="cfg-ambient" type="checkbox" /> Müzik</label>
             <label class="chk"><input id="cfg-muted" type="checkbox" /> Sessiz</label>
-            <label class="chk"><input id="cfg-boss-pierce" type="checkbox" /> Boss Kalkanı Kırar</label>
-            <label class="chk"><input id="cfg-photo-safe" type="checkbox" /> Flaş Limiti (Güvenli)</label>
+            <label class="chk"><input id="cfg-ego-blips" type="checkbox" /> EGO Sesi</label>
+            <label class="chk"><input id="cfg-idle-hazards" type="checkbox" /> Oto Tuzaklar</label>
+            <label class="chk"><input id="cfg-free-chat" type="checkbox" /> !it / !tut Chat</label>
+            <label class="chk"><input id="cfg-boss-pierce" type="checkbox" /> Boss Kalkan Kırar</label>
+            <label class="chk"><input id="cfg-photo-safe" type="checkbox" /> Flaş Limiti</label>
+            <label class="chk"><input id="cfg-default-profanity" type="checkbox" /> Oto Küfür/Link Filtre</label>
+            <label class="chk"><input id="cfg-hide-low-pfp" type="checkbox" /> 1-Jeton PFP Gizle</label>
+            <label class="chk"><input id="cfg-auto-fps" type="checkbox" /> Oto-FPS Koruma</label>
           </div>
 
           <label class="field">
-            <span>Yasaklı Kelimeler (virgülle ayırın — yorum/isim maskeler)</span>
+            <span>Ekstra Yasaklı Kelimeler (virgülle ayırın)</span>
             <input id="cfg-blocked" type="text" placeholder="kelime1, kelime2" />
           </label>
         </div>
       </div>
 
-      <!-- Sekme 4: Ön Uçuş (Pre-Flight) Kontrol Listesi -->
+      <!-- Sekme 4: Viral Anlar (Klipler) + Yerel Parti Modu -->
+      <div id="rtab-highlights" class="rtab-body hidden">
+        <div class="party-card">
+          <div>
+            <strong>🎉 Yerel Parti Modu (0 Takipçiyle Hemen Oyna)</strong>
+            <p class="hint">Aynı Wi-Fi'daki telefonlardan veya tarayıcıdan bağlanıp ücretsiz oyna: <code id="party-url-text">/play</code></p>
+          </div>
+          <div class="dual-actions">
+            <button id="btn-copy-party" class="btn btn-outline btn-sm">📋 Linki Kopyala</button>
+            <a href="/play" target="_blank" class="btn btn-primary btn-sm">📱 Aç</a>
+          </div>
+        </div>
+
+        <div class="panel-head">
+          <span class="hint">85m+ düşüşler, son saniye kurtarışlar ve zaferler otomatik etiketlenir.</span>
+          <button id="btn-refresh-highlights" class="btn btn-outline btn-sm">🔄 Yenile</button>
+        </div>
+        <ul id="highlights-list" class="highlights-list"></ul>
+      </div>
+
+      <!-- Sekme 5: Ön Uçuş (Pre-Flight) Kontrol Listesi -->
       <div id="rtab-preflight" class="rtab-body hidden">
         <div class="panel-head">
           <span class="hint">Canlı yayına geçmeden önce tüm maddelerin yeşil olduğundan emin olun.</span>
@@ -316,6 +378,8 @@
         <div class="obs-tip">
           <strong>OBS Studio Kritik Kontrol:</strong> Browser Source ayarlarında
           <em>"Görünür olmadığında kaynağı kapat"</em> ve <em>"Sahne etkinleştiğinde tarayıcıyı yenile"</em> kutucuklarını <strong>KAPALI</strong> bırakın.
+          <br /><br />
+          <strong>TikTok Hesap Güvenliği:</strong> Yayında tamamen sessiz/AFK kalmayın; yukarıdaki <strong>🎤 Mik</strong> takibini açarak arada sohbete sesli tepki verin ve CTA metninde "çekiliş / ödül / nakit" gibi ifadeler kullanmayın.
         </div>
       </div>
     </section>
